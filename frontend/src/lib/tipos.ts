@@ -14,6 +14,8 @@ export interface Ticket {
   area: string;
   pisoZona: string | null;
   equipoActivo: string | null;
+  alcance: string | null;
+  modalidad: string | null;
   descripcion: string;
   impacto: "solo_yo" | "varias_personas" | "operacion_detenida";
   prioridad: "baja" | "normal" | "alta";
@@ -30,7 +32,9 @@ export interface Ticket {
   reportanteTelefono: string;
   tecnico: string | null;
   tecnicoId: number | null;
+  tecnicoTelefono: string | null;
   tecnicoGrupoId: number | null;
+  esperaRespuestaReportante: boolean;
   similares?: {
     id: number;
     folio: string;
@@ -87,7 +91,7 @@ export interface Paso {
   id: number;
   descripcion: string;
   resultado: string;
-  minutos: number;
+  minutos?: number;
   creadoEn: string;
   autor: string;
 }
@@ -97,6 +101,8 @@ export interface Espera {
   motivo: string;
   inicio: string;
   fin: string | null;
+  requiereReportante: boolean;
+  respondidoEn: string | null;
 }
 
 export interface ControlesCierre {

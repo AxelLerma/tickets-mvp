@@ -10,6 +10,10 @@ import {
 import { consultar, ejecutar, transaccion, uno } from "../db/connection";
 import type { UsuarioSesion } from "../middleware/auth";
 
+import { registrarEvento } from "./bitacora.service";
+import { etapasPermitidas } from "./evidencia.service";
+import { obtenerPorId, puedeVer, type TicketVista } from "./ticket.service";
+
 interface SimilarTicket {
   id: number;
   folio: string;
@@ -17,13 +21,17 @@ interface SimilarTicket {
   estado: string;
   creadoEn: string;
 }
-import { registrarEvento } from "./bitacora.service";
-import { etapasPermitidas } from "./evidencia.service";
-import { obtenerPorId, puedeVer, type TicketVista } from "./ticket.service";
 
 export const MENSAJE_CIERRE = "Agrega la información mínima mandatoria y la evidencia de cierre para concluir este ticket.";
 
 const ahoraIso = () => new Date().toISOString();
+
+const ESTADOS_PARA_ESPERA: string[] = [ESTADOS.NUEVO, ESTADOS.ASIGNADO, ESTADOS.EN_PROCESO, ESTADOS.REABIERTO];
+
+async function iniciadoEnDe(ticketId: number): Promise<string | null> {
+  const fila = await uno<{ iniciadoEn: string | null }>("SELECT iniciado_en FROM tickets WHERE id = ?", [ticketId]);
+  return fila?.iniciadoEn ?? null;
+}
 
 async function cargar(usuario: UsuarioSesion, id: number): Promise<TicketVista> {
   const ticket = await obtenerPorId(id);
@@ -33,7 +41,7 @@ async function cargar(usuario: UsuarioSesion, id: number): Promise<TicketVista> 
 
 async function cargarComoTecnico(usuario: UsuarioSesion, id: number, estados: string[], mensajeEstado: string): Promise<TicketVista> {
   const ticket = await cargar(usuario, id);
-  if (usuario.rol !== "tecnico" || ticket.tecnicoId !== usuario.id) {
+  if (usuario.rol === "tecnico" && ticket.tecnicoId !== usuario.id) {
     throw new ErrorNegocio("Solo el técnico asignado puede realizar esta acción.", 403);
   }
   if (!estados.includes(ticket.estado)) throw new ErrorNegocio(mensajeEstado);
@@ -155,50 +163,76 @@ export async function iniciarAtencion(usuario: UsuarioSesion, ticketId: number, 
   });
 }
 
-export async function registrarPaso(usuario: UsuarioSesion, ticketId: number, d: { descripcion: string; resultado: string; minutos: number }) {
+export async function registrarPaso(usuario: UsuarioSesion, ticketId: number, d: { descripcion: string; resultado: string; minutos?: number }) {
   await transaccion(async () => {
     const t = await cargarComoTecnico(usuario, ticketId, [ESTADOS.EN_PROCESO], "Solo se registran pasos con el ticket en proceso.");
+    let minutos = d.minutos;
+    if (minutos == null) {
+      const ultimo = await uno<{ creadoEn: string | null }>(
+        "SELECT creado_en FROM ticket_troubleshooting WHERE ticket_id = ? ORDER BY creado_en DESC LIMIT 1",
+        [t.id],
+      );
+      const base = (await iniciadoEnDe(t.id)) ?? ultimo?.creadoEn ?? t.creadoEn;
+      minutos = Math.max(1, Math.min(1440, Math.ceil((Date.now() - new Date(base).getTime()) / 60_000)));
+    }
     await ejecutar(
       `INSERT INTO ticket_troubleshooting (ticket_id, tecnico_id, descripcion_paso, resultado, minutos, creado_en)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      [t.id, usuario.id, d.descripcion, d.resultado, d.minutos, ahoraIso()],
+      [t.id, usuario.id, d.descripcion, d.resultado, minutos, ahoraIso()],
     );
     await registrarEvento({
       usuarioId: usuario.id,
       entidad: "ticket",
       entidadId: t.id,
       evento: "troubleshooting_agregado",
-      despues: { minutos: d.minutos },
+      despues: { minutos },
     });
   });
 }
 
-export async function solicitarInformacion(usuario: UsuarioSesion, ticketId: number, motivoId: number, detalle: string) {
+export async function registrarEspera(usuario: UsuarioSesion, ticketId: number, motivoId: number, detalle: string, requiereReportante: boolean) {
   await transaccion(async () => {
-    const t = await cargarComoTecnico(usuario, ticketId, [ESTADOS.EN_PROCESO], "Solo se puede esperar información con el ticket en proceso.");
+    const t = await cargarComoTecnico(usuario, ticketId, ESTADOS_PARA_ESPERA, "No se puede poner en espera un ticket en este estado.");
     const motivo = await motivoDe(motivoId, "espera");
     const abierta = await uno("SELECT id FROM ticket_esperas WHERE ticket_id = ? AND fin IS NULL", [t.id]);
-    if (abierta) throw new ErrorNegocio("Ya hay una solicitud de información abierta.");
+    if (abierta) throw new ErrorNegocio("El ticket ya tiene una espera abierta.");
 
     const texto = detalle ? `${motivo.nombre}: ${detalle}` : motivo.nombre;
-    await ejecutar("INSERT INTO ticket_esperas (ticket_id, usuario_id, motivo, motivo_id, inicio) VALUES (?, ?, ?, ?, ?)", [
+    await cambiarEstado(t.id, ESTADOS.EN_ESPERA, usuario.id, { comentario: `Puesto en espera: ${texto}` });
+    await ejecutar("UPDATE tickets SET espera_respuesta_reportante = ? WHERE id = ?", [requiereReportante, t.id]);
+    await ejecutar("INSERT INTO ticket_esperas (ticket_id, usuario_id, motivo, motivo_id, requiere_reportante, inicio) VALUES (?, ?, ?, ?, ?, ?)", [
       t.id,
       usuario.id,
       texto,
       motivoId,
+      requiereReportante,
       ahoraIso(),
     ]);
-    await agregarComentario(t.id, usuario.id, `Se requiere información — ${texto}`, "comentario");
-    await registrarEvento({ usuarioId: usuario.id, entidad: "ticket", entidadId: t.id, evento: "espera_iniciada", comentario: texto });
+    await agregarComentario(t.id, usuario.id, `Ticket puesto en espera — ${texto}`, "sistema");
   });
 }
 
-export async function reanudarAtencion(usuario: UsuarioSesion, ticketId: number) {
+export async function terminarEspera(usuario: UsuarioSesion, ticketId: number) {
   await transaccion(async () => {
-    const t = await cargarComoTecnico(usuario, ticketId, [ESTADOS.EN_PROCESO], "El ticket no está en proceso.");
-    const cambios = await ejecutar("UPDATE ticket_esperas SET fin = ? WHERE ticket_id = ? AND fin IS NULL", [ahoraIso(), t.id]);
-    if (cambios === 0) throw new ErrorNegocio("No hay una solicitud de información abierta.");
-    await registrarEvento({ usuarioId: usuario.id, entidad: "ticket", entidadId: t.id, evento: "espera_terminada" });
+    const t = await cargarComoTecnico(usuario, ticketId, [ESTADOS.EN_ESPERA], "El ticket no está en espera.");
+    const espera = await uno<{ id: number; inicio: string }>(
+      "SELECT id, inicio FROM ticket_esperas WHERE ticket_id = ? AND fin IS NULL ORDER BY id DESC LIMIT 1",
+      [t.id],
+    );
+    if (!espera) throw new ErrorNegocio("No hay una espera abierta.");
+
+    const minutos = Math.max(0, Math.ceil((Date.now() - new Date(espera.inicio).getTime()) / 60_000));
+    await ejecutar("UPDATE ticket_esperas SET fin = ? WHERE id = ?", [ahoraIso(), espera.id]);
+    await ejecutar("UPDATE ticket_esperas SET respondido_en = fin WHERE id = ? AND requiere_reportante = TRUE", [espera.id]);
+
+    const hacia = (await iniciadoEnDe(t.id)) ? ESTADOS.EN_PROCESO : t.tecnicoId ? ESTADOS.ASIGNADO : ESTADOS.NUEVO;
+    const fechas =
+      t.fechaObjetivo && minutos > 0
+        ? { fecha_objetivo: new Date(new Date(t.fechaObjetivo).getTime() + minutos * 60_000).toISOString() }
+        : {};
+
+    await cambiarEstado(t.id, hacia, usuario.id, { fechas, comentario: `Espera terminada tras ${minutos} min` });
+    await ejecutar("UPDATE tickets SET espera_respuesta_reportante = FALSE WHERE id = ?", [t.id]);
   });
 }
 
@@ -312,9 +346,12 @@ export async function obtenerDetalle(usuario: UsuarioSesion, id: number) {
     [id],
   );
 
+  const gestionaEspera = esTecnicoAsignado || usuario.rol === "manager";
   const acciones = {
     iniciar: esTecnicoAsignado && esUnoDe(ticket.estado, ESTADOS.ASIGNADO, ESTADOS.REABIERTO),
     registrarTrabajo: esTecnicoAsignado && ticket.estado === ESTADOS.EN_PROCESO,
+    ponerEnEspera: gestionaEspera && ESTADOS_PARA_ESPERA.includes(ticket.estado),
+    terminarEspera: gestionaEspera && ticket.estado === ESTADOS.EN_ESPERA,
     comentar: !esUnoDe(ticket.estado, ESTADOS.CERRADO, ESTADOS.CANCELADO) && usuario.rol !== "admin",
     reabrir: ticket.estado === ESTADOS.CERRADO && (usuario.rol === "manager" || (esReportante && dentroDeVentana(cerradoEn))),
     cancelar: usuario.rol === "manager" && !esUnoDe(ticket.estado, ESTADOS.CERRADO, ESTADOS.CANCELADO),
@@ -338,17 +375,22 @@ export async function obtenerDetalle(usuario: UsuarioSesion, id: number) {
       WHERE p.ticket_id = ? ORDER BY p.id`,
     [id],
   );
-  const esperas = await consultar("SELECT id, motivo, inicio, fin FROM ticket_esperas WHERE ticket_id = ? ORDER BY id", [id]);
+  const pasosPublicos = usuario.rol === "tecnico"
+    ? (pasos as Record<string, unknown>[]).map(({ minutos: _minutos, ...resto }) => resto)
+    : pasos;
+  const esperas = await consultar("SELECT id, motivo, inicio, fin, requiere_reportante, respondido_en FROM ticket_esperas WHERE ticket_id = ? ORDER BY id", [id]);
 
-  const historial = await consultar(
+  const historial: any[] = usuario.rol === "manager"
+    ? await consultar(
     `SELECT b.id, b.fecha, b.evento, b.comentario, b.valor_anterior AS antes, b.valor_nuevo AS despues, u.nombre AS usuario
        FROM bitacora_auditoria b LEFT JOIN usuarios u ON u.id = b.usuario_id
       WHERE b.entidad = 'ticket' AND b.entidad_id = ? ORDER BY b.id`,
     [id],
-  );
+    )
+    : [];
 
   let similares: SimilarTicket[] = [];
-  if (usuario.rol === "tecnico" || usuario.rol === "manager") {
+  if (usuario.rol === "manager") {
     const ref = await uno<{ sedeId: number; categoriaId: number; equipoActivo: string | null }>(
       "SELECT sede_id, categoria_id, equipo_activo FROM tickets WHERE id = ?",
       [id],
@@ -380,11 +422,11 @@ export async function obtenerDetalle(usuario: UsuarioSesion, id: number) {
     acciones,
     tecnico: {
       intervencion,
-      pasos,
+      pasos: pasosPublicos,
       esperas,
       cierre: ticket.estado === ESTADOS.EN_PROCESO ? await evaluarCierre(id) : null,
     },
-    historial,
-    similares,
+    ...(historial.length > 0 ? { historial } : {}),
+    ...(similares.length > 0 ? { similares } : {}),
   };
 }

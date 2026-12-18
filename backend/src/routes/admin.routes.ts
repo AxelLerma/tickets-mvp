@@ -182,7 +182,7 @@ router.delete("/usuarios/:id", async (req, res) => {
     const ticketsReportante = await consultar<{ id: number }>("SELECT id FROM tickets WHERE reportante_id = ?", [id]);
     const ticketIds = ticketsReportante.map((t) => t.id);
 
-    if (actual.rol === "reportante" && ticketIds.length > 0) {
+    if (ticketIds.length > 0) {
       const idsLista = ticketIds.join(", ");
       await ejecutar(`DELETE FROM notificaciones WHERE ticket_id IN (${idsLista})`);
       await ejecutar(`DELETE FROM ticket_relaciones WHERE ticket_id IN (${idsLista}) OR relacionado_id IN (${idsLista})`);
@@ -195,32 +195,34 @@ router.delete("/usuarios/:id", async (req, res) => {
       await ejecutar(`DELETE FROM tickets WHERE id IN (${idsLista})`);
     }
 
-    if (actual.rol === "tecnico") {
-      const ticketsTecnico = await consultar<{
-        id: number; folio: string; titulo: string; cerrado_en: string | null;
-      }>("SELECT id, folio, titulo, cerrado_en FROM tickets WHERE tecnico_id = ? AND estado <> 'cancelado'", [id]);
-      for (const t of ticketsTecnico) {
-        await ejecutar(
-          `UPDATE tickets SET estado = 'reabierto', tecnico_id = NULL, reabierto_en = NOW() WHERE id = ?`,
-          [t.id],
-        );
-        await ejecutar(
-          `UPDATE ticket_intervencion SET que_se_hizo = NULL, como_se_dejo = NULL, motivo_cierre_id = NULL WHERE ticket_id = ?`,
-          [t.id],
-        );
-        await ejecutar(
-          `INSERT INTO ticket_comentarios (ticket_id, usuario_id, texto, tipo, creado_en) VALUES (?, NULL, ?, 'sistema', NOW())`,
-          [t.id, "Ticket reabierto automáticamente por eliminación del perfil del técnico asignado"],
-        );
-        await registrarEvento({
-          usuarioId: null,
-          entidad: "ticket",
-          entidadId: t.id,
-          evento: "reapertura",
-          comentario: "Ticket reabierto automáticamente por eliminación del perfil del técnico asignado",
-        });
-      }
+    const ticketsTecnico = await consultar<{
+      id: number; folio: string; titulo: string; cerrado_en: string | null;
+    }>("SELECT id, folio, titulo, cerrado_en FROM tickets WHERE tecnico_id = ? AND estado <> 'cancelado'", [id]);
+    for (const t of ticketsTecnico) {
+      await ejecutar(
+        `UPDATE tickets SET estado = 'reabierto', tecnico_id = NULL, reabierto_en = NOW() WHERE id = ?`,
+        [t.id],
+      );
+      await ejecutar(
+        `UPDATE ticket_intervencion SET que_se_hizo = NULL, como_se_dejo = NULL, motivo_cierre_id = NULL WHERE ticket_id = ?`,
+        [t.id],
+      );
+      await ejecutar(
+        `INSERT INTO ticket_comentarios (ticket_id, usuario_id, texto, tipo, creado_en) VALUES (?, NULL, ?, 'sistema', NOW())`,
+        [t.id, "Ticket reabierto automáticamente por eliminación del perfil del técnico asignado"],
+      );
+      await registrarEvento({
+        usuarioId: null,
+        entidad: "ticket",
+        entidadId: t.id,
+        evento: "reapertura",
+        comentario: "Ticket reabierto automáticamente por eliminación del perfil del técnico asignado",
+      });
     }
+
+    await ejecutar("UPDATE tickets SET tecnico_id = NULL WHERE tecnico_id = ? AND estado = 'cancelado'", [id]);
+    await ejecutar("UPDATE sedes SET ing_principal_id = NULL WHERE ing_principal_id = ?", [id]);
+    await ejecutar("UPDATE sedes SET ing_respaldo_id = NULL WHERE ing_respaldo_id = ?", [id]);
 
     await ejecutar("DELETE FROM notificaciones WHERE usuario_id = ?", [id]);
     await ejecutar("UPDATE bitacora_auditoria SET usuario_id = NULL WHERE usuario_id = ?", [id]);

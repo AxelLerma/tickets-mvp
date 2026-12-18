@@ -10,9 +10,9 @@ import {
   iniciarAtencion,
   obtenerDetalle,
   reabrirTicket,
-  reanudarAtencion,
+  registrarEspera,
   registrarPaso,
-  solicitarInformacion,
+  terminarEspera,
 } from "../services/atencion.service";
 import { desvincular, relacionadosDe, vincular } from "../services/relacion.service";
 import { crearTicket, listarDelReportante } from "../services/ticket.service";
@@ -33,11 +33,11 @@ const nuevoTicketSchema = z.object({
   categoriaId: z.number().int().positive("Seleccione una categoría."),
   subcategoriaId: z.number().int().positive().nullable().default(null),
   sedeId: z.number().int().positive("Seleccione una sede."),
-  area: z.string().trim().min(1, "Indique el área o zona.").max(100),
+  area: z.string().trim().max(100).default(""),
   pisoZona: z.string().trim().max(100).default(""),
   equipoActivo: z.string().trim().max(120).default(""),
-  descripcion: z.string().trim().min(1, "Cuéntenos qué ocurre y desde cuándo.").max(4000),
-  impacto: z.enum(["solo_yo", "varias_personas", "operacion_detenida"], { message: "Indique a quién afecta el problema." }),
+  descripcion: z.string().trim().min(1, "Cuéntenos qué sucede y detalles.").max(4000),
+  alcance: z.enum(["solo_yo", "varias_personas", "todos"], { message: "Seleccione el alcance del problema." }),
   relacionadoId: z.number().int().positive().nullable().default(null),
 });
 
@@ -45,17 +45,17 @@ const iniciarSchema = z.object({ comoSeEncontro: z.string().trim().max(4000).def
 const pasoSchema = z.object({
   descripcion: z.string().trim().min(1, "Describa el paso realizado.").max(2000),
   resultado: z.string().trim().min(1, "Indique el resultado del paso.").max(2000),
-  minutos: z
-    .number({ message: "Indique los minutos dedicados." })
-    .int("Indique los minutos como número entero.")
-    .min(1, "Registre al menos 1 minuto.")
-    .max(1440, "El tiempo máximo por paso es de 24 horas."),
+  minutos: z.number().int().min(1).max(1440).optional(),
 });
 const motivoIdSchema = z
   .number({ message: "Seleccione un motivo." })
   .int("Seleccione un motivo.")
   .positive("Seleccione un motivo.");
-const esperaSchema = z.object({ motivoId: motivoIdSchema, detalle: z.string().trim().max(1000).default("") });
+const esperaSchema = z.object({
+  motivoId: motivoIdSchema,
+  detalle: z.string().trim().max(1000).default(""),
+  requiereReportante: z.boolean().default(false),
+});
 const cancelarSchema = z.object({ motivoId: motivoIdSchema, detalle: z.string().trim().max(1000).default("") });
 const cierreSchema = z.object({
   queSeHizo: z.string().trim().max(4000).default(""),
@@ -90,14 +90,14 @@ router.post("/:id/pasos", requiereRol("tecnico"), async (req, res) => {
   res.status(201).json({ ok: true });
 });
 
-router.post("/:id/espera", requiereRol("tecnico"), async (req, res) => {
+router.post("/:id/espera", requiereRol("tecnico", "manager"), async (req, res) => {
   const d = validar(esperaSchema, req.body);
-  await solicitarInformacion(req.usuario!, idDe(req), d.motivoId, d.detalle);
+  await registrarEspera(req.usuario!, idDe(req), d.motivoId, d.detalle, d.requiereReportante);
   res.json({ ok: true });
 });
 
-router.post("/:id/espera/terminar", requiereRol("tecnico"), async (req, res) => {
-  await reanudarAtencion(req.usuario!, idDe(req));
+router.post("/:id/espera/terminar", requiereRol("tecnico", "manager"), async (req, res) => {
+  await terminarEspera(req.usuario!, idDe(req));
   res.json({ ok: true });
 });
 
@@ -127,11 +127,11 @@ router.post("/:id/comentarios", requiereRol("reportante", "tecnico", "manager"),
   res.status(201).json({ ok: true });
 });
 
-router.get("/:id/relacionados", requiereRol("tecnico", "manager"), async (req, res) => {
+router.get("/:id/relacionados", requiereRol("manager"), async (req, res) => {
   res.json(await relacionadosDe(req.usuario!, idDe(req)));
 });
 
-router.post("/:id/relacionados", requiereRol("tecnico", "manager"), async (req, res) => {
+router.post("/:id/relacionados", requiereRol("manager"), async (req, res) => {
   await vincular(req.usuario!, idDe(req), validar(vincularSchema, req.body).folio);
   res.status(201).json({ ok: true });
 });

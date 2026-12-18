@@ -130,7 +130,7 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
   const base = `/tickets/${ticket.id}`;
   const esperaAbierta = esperas.find((e) => !e.fin);
   const hayEvidenciaInicial = evidencias.some((e) => e.etapa !== "cierre" && !e.reemplazadaPor);
-  const totalMinutos = pasos.reduce((suma, p) => suma + p.minutos, 0);
+  const totalMinutos = pasos.reduce((suma, p) => suma + (p.minutos ?? 0), 0);
   const encontroValido = encontro.trim().length >= MIN_ENCONTRO;
 
   const controles: [string, boolean][] = [
@@ -196,7 +196,7 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
               {pasos.map((p) => (
                 <li key={p.id} className="px-3 py-3 text-sm">
                   <p className="text-xs text-suave">
-                    {fechaHora(p.creadoEn)} · {p.autor} · {duracion(p.minutos)}
+                    {fechaHora(p.creadoEn)} · {p.autor}{p.minutos != null ? ` · ${duracion(p.minutos)}` : ""}
                   </p>
                   <p className="mt-1 whitespace-pre-wrap">{p.descripcion}</p>
                   <p className="mt-1 whitespace-pre-wrap text-suave">Resultado: {p.resultado}</p>

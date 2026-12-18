@@ -4,8 +4,9 @@ const ESTILOS_ESTADO: Record<string, string> = {
   nuevo: "border-[#cbbfdc] bg-[#e6dff0] text-[#4b3f60]",
   asignado: "border-[#c8aee6] bg-[#e4d5f5] text-[#4a1f78]",
   en_proceso: "border-[#eaaccb] bg-[#f8d8e8] text-[#8c1f5c]",
+  en_espera: "border-[#d97706] bg-[#fef3c7] text-[#92400e]",
   listo_para_cerrar: "border-[#98cdd0] bg-[#cfe9ea] text-[#0a4a51]",
-  cerrado: "border-institucional bg-institucional text-white",
+  cerrado: "border-[#0f766e] bg-[#0f766e] text-white",
   reabierto: "border-rosa bg-rosa text-white",
   cancelado: "border-[#cfc7da] bg-[#e1dce8] text-[#756a85]",
 };

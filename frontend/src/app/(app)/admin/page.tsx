@@ -40,6 +40,14 @@ type Modo =
   | { tipo: "password"; usuario: UsuarioAdmin }
   | null;
 
+function mensajeConfirmacionEliminar(u: UsuarioAdmin): string {
+  const detalle =
+    u.rol === "tecnico"
+      ? "Los tickets que tenga asignados o cerrados se reabrirán automáticamente para ser reasignados."
+      : "Todos los tickets creados por este usuario se eliminarán permanentemente.";
+  return `¿Eliminar a ${u.nombre} (${u.correo})?\n\n${detalle}\n\nEsta acción no se puede deshacer.`;
+}
+
 function FormUsuario({
   existente,
   regiones,
@@ -73,9 +81,18 @@ function FormUsuario({
     setEnviando(true);
     try {
       if (existente) {
+        const password = String(f.get("password") ?? "").trim();
         await api(`/admin/usuarios/${existente.id}`, {
           method: "PATCH",
-          body: JSON.stringify({ nombre: f.get("nombre"), telefono: f.get("telefono"), rol, regionId, grupoId, activo }),
+          body: JSON.stringify({
+            nombre: f.get("nombre"),
+            telefono: f.get("telefono"),
+            rol,
+            regionId,
+            grupoId,
+            activo,
+            ...(password ? { password } : {}),
+          }),
         });
       } else {
         await api("/admin/usuarios", {
@@ -122,7 +139,16 @@ function FormUsuario({
           </div>
           <div>
             <label htmlFor="password" className="etiqueta">Contraseña inicial</label>
-            <input id="password" name="password" type="password" required minLength={8} autoComplete="new-password" className="entrada" />
+            <input
+              id="password"
+              name="password"
+              type="password"
+              required
+              minLength={8}
+              maxLength={72}
+              autoComplete="new-password"
+              className="entrada"
+            />
           </div>
         </div>
       )}
@@ -199,11 +225,7 @@ function FormUsuario({
           <button
             type="button"
             onClick={() => {
-              if (
-                window.confirm(
-                  `¿Eliminar a ${existente.nombre} (${existente.correo})?\n\n${existente.rol === "tecnico" ? "Los tickets que tenga asignados o cerrados se reabrirán automáticamente para ser reasignados." : "Todos los tickets creados por este reportante se eliminarán permanentemente."}\n\nEsta acción no se puede deshacer.`,
-                )
-              ) {
+              if (window.confirm(mensajeConfirmacionEliminar(existente))) {
                 onEliminar(existente.id);
               }
             }}
@@ -228,7 +250,6 @@ function FormPassword({
 }) {
   const [error, setError] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
-
   const [mostrar, setMostrar] = useState(false);
 
   async function enviar(e: FormEvent<HTMLFormElement>) {
@@ -238,8 +259,8 @@ function FormPassword({
     setError(null);
     setEnviando(true);
     try {
-      await api(`/admin/usuarios/${usuario.id}`, {
-        method: "PATCH",
+      await api(`/admin/usuarios/${usuario.id}/password`, {
+        method: "POST",
         body: JSON.stringify({ password }),
       });
       onListo(`Contraseña de ${usuario.correo} actualizada. Sus sesiones abiertas se cerraron.`);
@@ -262,6 +283,7 @@ function FormPassword({
             type={mostrar ? "text" : "password"}
             required
             minLength={8}
+            maxLength={72}
             autoComplete="new-password"
             className="entrada pr-10"
           />
@@ -291,11 +313,13 @@ export default function Usuarios() {
 
   function terminar(mensaje: string) {
     setModo(null);
+    setErrorAdmin(null);
     setAviso(mensaje);
     recargar();
   }
 
   async function eliminarUsuario(id: number) {
+    setErrorAdmin(null);
     try {
       await api(`/admin/usuarios/${id}`, { method: "DELETE" });
       terminar("Usuario eliminado.");
@@ -312,6 +336,7 @@ export default function Usuarios() {
         <button
           onClick={() => {
             setAviso(null);
+            setErrorAdmin(null);
             setModo({ tipo: "nuevo" });
           }}
           className="boton"
@@ -321,7 +346,7 @@ export default function Usuarios() {
       </div>
 
       {aviso && <div className="mb-4 border border-institucional/40 bg-aqua-claro px-4 py-3 text-sm text-institucional-oscuro">{aviso}</div>}
-      {error && <div className="alerta-error mb-4">{error}</div>}
+      {(error || errorAdmin) && <div className="alerta-error mb-4">{error ?? errorAdmin}</div>}
       {cargando && <p className="text-sm text-suave">Cargando…</p>}
 
       {datos && modo && (
@@ -381,31 +406,29 @@ export default function Usuarios() {
                   <td className="px-4 py-2">{u.activo ? "Activa" : "Desactivada"}</td>
                   <td className="whitespace-nowrap px-4 py-2 text-right">
                     <button
-                      onClick={() => { setAviso(null); setModo({ tipo: "editar", usuario: u }); }}
+                      onClick={() => { setAviso(null); setErrorAdmin(null); setModo({ tipo: "editar", usuario: u }); }}
                       className="cursor-pointer text-institucional underline underline-offset-2"
                     >
                       Editar
                     </button>
                     <button
-                      onClick={() => { setAviso(null); setModo({ tipo: "password", usuario: u }); }}
+                      onClick={() => { setAviso(null); setErrorAdmin(null); setModo({ tipo: "password", usuario: u }); }}
                       className="ml-2 cursor-pointer text-institucional underline underline-offset-2"
                     >
                       Contraseña
                     </button>
-                    <button
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            `¿Eliminar a ${u.nombre} (${u.correo})?\n\n${u.rol === "tecnico" ? "Los tickets que tenga asignados o cerrados se reabrirán automáticamente para ser reasignados." : "Todos los tickets creados por este reportante se eliminarán permanentemente."}\n\nEsta acción no se puede deshacer.`,
-                          )
-                        ) {
-                          eliminarUsuario(u.id);
-                        }
-                      }}
-                      className="ml-2 cursor-pointer text-error border-error hover:bg-error hover:text-white underline underline-offset-2"
-                    >
-                      Eliminar
-                    </button>
+                    {u.id !== yo.id && (
+                      <button
+                        onClick={() => {
+                          if (window.confirm(mensajeConfirmacionEliminar(u))) {
+                            eliminarUsuario(u.id);
+                          }
+                        }}
+                        className="ml-2 cursor-pointer text-error border-error hover:bg-error hover:text-white underline underline-offset-2"
+                      >
+                        Eliminar
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

@@ -2,14 +2,11 @@ import { config } from "../config";
 import { ErrorNegocio } from "../core/errores";
 import {
   ESTADOS,
-  HORAS_OBJETIVO,
-  PRIORIDAD_POR_IMPACTO,
   SQL_ESTADOS_ABIERTOS,
-  type Impacto,
 } from "../core/estados";
 import { consultar, ejecutar, insertar, transaccion, uno } from "../db/connection";
 import type { UsuarioSesion } from "../middleware/auth";
-import { tecnicoParaRegion } from "./asignacion.service";
+import { tecnicoParaSede } from "./asignacion.service";
 import { registrarEvento } from "./bitacora.service";
 
 export interface NuevoTicket {
@@ -21,7 +18,7 @@ export interface NuevoTicket {
   pisoZona: string;
   equipoActivo: string;
   descripcion: string;
-  impacto: Impacto;
+  alcance: string;
   relacionadoId: number | null;
 }
 
@@ -32,8 +29,10 @@ export interface TicketVista {
   area: string;
   pisoZona: string | null;
   equipoActivo: string | null;
+  alcance: string | null;
+  modalidad: string | null;
   descripcion: string;
-  impacto: Impacto;
+  impacto: string;
   prioridad: "baja" | "normal" | "alta";
   estado: string;
   creadoEn: string;
@@ -48,16 +47,18 @@ export interface TicketVista {
   reportanteTelefono: string;
   tecnico: string | null;
   tecnicoId: number | null;
+  tecnicoTelefono: string | null;
   tecnicoGrupoId: number | null;
+  esperaRespuestaReportante: boolean;
 }
 
 const SELECT_TICKET = `
-  SELECT t.id, t.folio, t.titulo, t.area, t.piso_zona, t.equipo_activo, t.descripcion,
-         t.impacto, t.prioridad, t.estado, t.creado_en, t.asignado_en,
-         t.fecha_objetivo, t.reportante_id, t.tecnico_id,
+  SELECT t.id, t.folio, t.titulo, t.area, t.piso_zona, t.equipo_activo, t.alcance, t.modalidad,
+         t.descripcion, t.impacto, t.prioridad, t.estado, t.creado_en, t.asignado_en,
+         t.fecha_objetivo, t.espera_respuesta_reportante, t.reportante_id, t.tecnico_id,
          c.nombre AS categoria, sc.nombre AS subcategoria, s.nombre AS sede,
          r.nombre AS reportante, r.correo AS reportante_correo, r.telefono AS reportante_telefono,
-         tec.nombre AS tecnico, tec.grupo_id AS tecnico_grupo_id
+         tec.nombre AS tecnico, tec.telefono AS tecnico_telefono, tec.grupo_id AS tecnico_grupo_id
     FROM tickets t
     JOIN categorias c ON c.id = t.categoria_id
     LEFT JOIN subcategorias sc ON sc.id = t.subcategoria_id
@@ -66,6 +67,44 @@ const SELECT_TICKET = `
     LEFT JOIN usuarios tec ON tec.id = t.tecnico_id`;
 
 const ORDEN_PRIORIDAD = `CASE t.prioridad WHEN 'alta' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END`;
+
+async function calcularPrioridadYObjetivo(categoriaId: number, subcategoriaId: number | null): Promise<{
+  prioridad: "baja" | "normal" | "alta";
+  minutosObjetivo: number;
+}> {
+  let minutosObjetivo: number | null = null;
+  let prioridad: "baja" | "normal" | "alta" = "normal";
+
+  if (subcategoriaId) {
+    const sc = await uno<{
+      minutos_objetivo: number | null;
+      prioridad_default: string | null;
+    }>(
+      `SELECT minutos_objetivo, prioridad_default FROM subcategorias WHERE id = ?`,
+      [subcategoriaId],
+    );
+    if (sc?.prioridad_default && ["baja", "normal", "alta"].includes(sc.prioridad_default)) {
+      prioridad = sc.prioridad_default as "baja" | "normal" | "alta";
+    }
+    if (sc?.minutos_objetivo != null) minutosObjetivo = sc.minutos_objetivo;
+  }
+
+  if (minutosObjetivo === null) {
+    const cat = await uno<{
+      minutos_objetivo: number | null;
+      prioridad_default: string | null;
+    }>(
+      `SELECT minutos_objetivo, prioridad_default FROM categorias WHERE id = ?`,
+      [categoriaId],
+    );
+    if (cat?.prioridad_default && ["baja", "normal", "alta"].includes(cat.prioridad_default)) {
+      prioridad = cat.prioridad_default as "baja" | "normal" | "alta";
+    }
+    if (cat?.minutos_objetivo != null) minutosObjetivo = cat.minutos_objetivo;
+  }
+
+  return { prioridad, minutosObjetivo: minutosObjetivo ?? 120 };
+}
 
 export async function crearTicket(reportanteId: number, datos: NuevoTicket): Promise<TicketVista> {
   const id = await transaccion(async () => {
@@ -110,24 +149,24 @@ export async function crearTicket(reportanteId: number, datos: NuevoTicket): Pro
     }
 
     const ahora = new Date();
-    const prioridad = PRIORIDAD_POR_IMPACTO[datos.impacto];
-    const objetivo = new Date(ahora.getTime() + HORAS_OBJETIVO[prioridad] * 3_600_000);
+    const { prioridad, minutosObjetivo } = await calcularPrioridadYObjetivo(datos.categoriaId, datos.subcategoriaId);
+    const objetivo = new Date(ahora.getTime() + minutosObjetivo * 60_000);
 
     const nuevoId = await insertar(
       `INSERT INTO tickets
-         (titulo, categoria_id, subcategoria_id, sede_id, area, piso_zona, equipo_activo, descripcion, impacto,
-          prioridad, estado, reportante_id, creado_en, fecha_objetivo)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (titulo, categoria_id, subcategoria_id, sede_id, area, piso_zona, equipo_activo, descripcion, alcance,
+          prioridad, estado, reportante_id, creado_en, fecha_objetivo, modalidad, espera_respuesta_reportante)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         datos.titulo,
         datos.categoriaId,
         datos.subcategoriaId,
         datos.sedeId,
-        datos.area,
+        datos.area || null,
         datos.pisoZona || null,
         datos.equipoActivo || null,
         datos.descripcion,
-        datos.impacto,
+        datos.alcance || null,
         prioridad,
         ESTADOS.NUEVO,
         reportanteId,
@@ -163,7 +202,7 @@ export async function crearTicket(reportanteId: number, datos: NuevoTicket): Pro
       });
     }
 
-    const tecnico = await tecnicoParaRegion(sede.regionId);
+    const tecnico = await tecnicoParaSede(datos.sedeId);
     if (tecnico) {
       await ejecutar("UPDATE tickets SET tecnico_id = ?, estado = ?, asignado_en = ? WHERE id = ?", [
         tecnico.id,
@@ -178,7 +217,7 @@ export async function crearTicket(reportanteId: number, datos: NuevoTicket): Pro
         evento: "asignacion_automatica",
         antes: { estado: ESTADOS.NUEVO, tecnicoId: null },
         despues: { estado: ESTADOS.ASIGNADO, tecnicoId: tecnico.id },
-        comentario: `Asignado por región a ${tecnico.nombre}`,
+        comentario: `Asignado por sede a ${tecnico.nombre}`,
       });
     }
 

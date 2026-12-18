@@ -39,7 +39,7 @@ SELECT v.tipo, v.nombre FROM (VALUES
   ('cierre', 'Reparación realizada'),
   ('cierre', 'Configuración corregida'),
   ('cierre', 'Sustitución de equipo o pieza'),
-  ('cierre', 'Orientación al usuario'),
+  ('cierre', 'Error del usuario'),
   ('cierre', 'No se encontró falla')
 ) AS v(tipo, nombre)
 WHERE NOT EXISTS (SELECT 1 FROM motivos);

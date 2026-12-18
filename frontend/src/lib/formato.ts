@@ -4,6 +4,7 @@ export const ETIQUETAS_ESTADO: Record<string, string> = {
   nuevo: "Nuevo",
   asignado: "Asignado",
   en_proceso: "En proceso",
+  en_espera: "En espera",
   listo_para_cerrar: "Listo para cerrar",
   cerrado: "Cerrado",
   reabierto: "Reabierto",
@@ -30,9 +31,9 @@ export function estaVencido(ticket: Ticket): boolean {
 }
 
 export const ETIQUETAS_ETAPA: Record<string, string> = {
-  inicial_reportante: "Inicial (reportante)",
-  inicial_tecnico: "Inicial (técnico)",
-  cierre: "Cierre",
+  inicial_reportante: "Evidencia del reportante (al crear)",
+  inicial_tecnico: "Evidencia inicial (antes de reparar)",
+  cierre: "Evidencia final de cierre (al terminar)",
 };
 
 export const ETIQUETAS_EVENTO: Record<string, string> = {
