@@ -11,6 +11,7 @@ const router = Router();
 router.use(autenticar, requiereRol("admin"));
 
 const ROLES = ["reportante", "tecnico", "manager", "admin"] as const;
+const PRIORIDADES = ["baja", "normal", "alta"] as const;
 
 const passwordSchema = z
   .string()
@@ -267,6 +268,7 @@ interface ConfigCatalogo {
   tabla: string;
   padre?: { columna: string; tabla: string; mensaje: string };
   fijo?: { columna: string; valor: string };
+  conPrioridad?: boolean;
 }
 
 const CATALOGOS: Record<string, ConfigCatalogo> = {
@@ -276,6 +278,7 @@ const CATALOGOS: Record<string, ConfigCatalogo> = {
   subcategorias: {
     tabla: "subcategorias",
     padre: { columna: "categoria_id", tabla: "categorias", mensaje: "Seleccione una categoría válida." },
+    conPrioridad: true,
   },
   grupos: { tabla: "grupos_tecnicos" },
   "motivos-espera": { tabla: "motivos", fijo: { columna: "tipo", valor: "espera" } },
@@ -292,11 +295,12 @@ router.get("/catalogos", async (_req, res) => {
   const resultado: Record<string, unknown[]> = {};
   for (const [clave, c] of Object.entries(CATALOGOS)) {
     const columnasPadre = c.padre ? `, x.${c.padre.columna} AS padre_id, p.nombre AS padre` : "";
+    const columnaPrioridad = c.conPrioridad ? `, x.prioridad` : "";
     const unirPadre = c.padre ? `LEFT JOIN ${c.padre.tabla} p ON p.id = x.${c.padre.columna}` : "";
     const donde = c.fijo ? `WHERE x.${c.fijo.columna} = ?` : "WHERE";
     const clausulaOculto = c.fijo ? ` AND x.oculto = FALSE` : ` x.oculto = FALSE`;
     resultado[clave] = await consultar(
-      `SELECT x.id, x.nombre, x.activo${columnasPadre} FROM ${c.tabla} x ${unirPadre} ${donde}${clausulaOculto} ORDER BY x.nombre`,
+      `SELECT x.id, x.nombre, x.activo${columnaPrioridad}${columnasPadre} FROM ${c.tabla} x ${unirPadre} ${donde}${clausulaOculto} ORDER BY x.nombre`,
       c.fijo ? [c.fijo.valor] : [],
     );
   }
@@ -370,12 +374,13 @@ router.delete("/catalogos/:tipo/:id", async (req, res) => {
 const nuevoCatalogoSchema = z.object({
   nombre: z.string().trim().min(1, "Escriba un nombre.").max(120),
   padreId: z.number().int().positive().optional(),
+  prioridad: z.enum(PRIORIDADES).optional(),
 });
 
 router.post("/catalogos/:tipo", async (req, res) => {
   const tipo = String(req.params.tipo);
   const c = configDe(tipo);
-  const { nombre, padreId } = validar(nuevoCatalogoSchema, req.body);
+  const { nombre, padreId, prioridad } = validar(nuevoCatalogoSchema, req.body);
 
   const id = await transaccion(async () => {
     const columnas = ["nombre"];
@@ -390,6 +395,10 @@ router.post("/catalogos/:tipo", async (req, res) => {
       columnas.push(c.fijo.columna);
       valores.push(c.fijo.valor);
     }
+    if (c.conPrioridad) {
+      columnas.push("prioridad");
+      valores.push(prioridad ?? "normal");
+    }
     const nuevoId = await insertar(
       `INSERT INTO ${c.tabla} (${columnas.join(", ")}) VALUES (${columnas.map(() => "?").join(", ")})`,
       valores,
@@ -399,7 +408,7 @@ router.post("/catalogos/:tipo", async (req, res) => {
       entidad: `catalogo_${tipo}`,
       entidadId: nuevoId,
       evento: "catalogo_creado",
-      despues: { nombre, padreId: padreId ?? null },
+      despues: { nombre, padreId: padreId ?? null, ...(c.conPrioridad ? { prioridad: prioridad ?? "normal" } : {}) },
     });
     return nuevoId;
   });
@@ -410,6 +419,8 @@ router.post("/catalogos/:tipo", async (req, res) => {
 const cambioCatalogoSchema = z.object({
   nombre: z.string().trim().min(1, "Escriba un nombre.").max(120).optional(),
   activo: z.boolean().optional(),
+  prioridad: z.enum(PRIORIDADES).optional(),
+  padreId: z.number().int().positive().optional(),
 });
 
 router.patch("/catalogos/:tipo/:id", async (req, res) => {
@@ -419,24 +430,60 @@ router.patch("/catalogos/:tipo/:id", async (req, res) => {
   const id = Number(req.params.id);
 
   const filtroFijo = c.fijo ? ` AND ${c.fijo.columna} = ?` : "";
-  const actual = await uno<{ nombre: string; activo: boolean }>(
-    `SELECT nombre, activo FROM ${c.tabla} WHERE id = ?${filtroFijo}`,
+  const selectCols = [
+    "nombre",
+    "activo",
+    ...(c.conPrioridad ? ["prioridad"] : []),
+    ...(c.padre ? [`${c.padre.columna} AS padre_id`] : []),
+  ].join(", ");
+
+  const actual = await uno<{ nombre: string; activo: boolean; prioridad?: string; padreId?: number }>(
+    `SELECT ${selectCols} FROM ${c.tabla} WHERE id = ?${filtroFijo}`,
     c.fijo ? [id, c.fijo.valor] : [id],
   );
   if (!actual) throw new ErrorNegocio("Elemento no encontrado.", 404);
 
   const nombre = cambios.nombre ?? actual.nombre;
   const activo = cambios.activo ?? actual.activo;
+  const prioridad = c.conPrioridad ? (cambios.prioridad ?? actual.prioridad ?? "normal") : undefined;
+  let padreId = c.padre ? (cambios.padreId ?? actual.padreId) : undefined;
+
+  if (c.padre && cambios.padreId !== undefined) {
+    const existePadre = await uno(`SELECT id FROM ${c.padre.tabla} WHERE id = ?`, [cambios.padreId]);
+    if (!existePadre) throw new ErrorNegocio(c.padre.mensaje);
+    padreId = cambios.padreId;
+  }
 
   await transaccion(async () => {
-    await ejecutar(`UPDATE ${c.tabla} SET nombre = ?, activo = ? WHERE id = ?`, [nombre, activo, id]);
+    const setCols = ["nombre = ?", "activo = ?"];
+    const valores: unknown[] = [nombre, activo];
+    if (c.conPrioridad) {
+      setCols.push("prioridad = ?");
+      valores.push(prioridad);
+    }
+    if (c.padre) {
+      setCols.push(`${c.padre.columna} = ?`);
+      valores.push(padreId);
+    }
+    valores.push(id);
+    await ejecutar(`UPDATE ${c.tabla} SET ${setCols.join(", ")} WHERE id = ?`, valores);
     await registrarEvento({
       usuarioId: req.usuario!.id,
       entidad: `catalogo_${tipo}`,
       entidadId: id,
       evento: "catalogo_modificado",
-      antes: { nombre: actual.nombre, activo: actual.activo },
-      despues: { nombre, activo },
+      antes: {
+        nombre: actual.nombre,
+        activo: actual.activo,
+        ...(c.conPrioridad ? { prioridad: actual.prioridad } : {}),
+        ...(c.padre ? { padreId: actual.padreId } : {}),
+      },
+      despues: {
+        nombre,
+        activo,
+        ...(c.conPrioridad ? { prioridad } : {}),
+        ...(c.padre ? { padreId } : {}),
+      },
     });
   });
 

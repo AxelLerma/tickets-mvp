@@ -15,6 +15,8 @@ const ENLACES: Record<Rol, { href: string; texto: string }[]> = {
   tecnico: [{ href: "/tecnico", texto: "Mi cola de trabajo" }],
   manager: [
     { href: "/manager", texto: "Panel operativo" },
+    { href: "/manager/tickets", texto: "Tickets" },
+    { href: "/manager/reincidencias", texto: "Reincidencias" },
     { href: "/manager/historial", texto: "Historial" },
     { href: "/manager/reportes", texto: "Reportes" },
   ],
@@ -36,7 +38,7 @@ export function Encabezado() {
   const ruta = usePathname();
 
   return (
-    <header>
+    <header className="sticky top-0 z-40">
       <div className="bg-ciruela">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-3 text-white">
           <div>
@@ -57,12 +59,12 @@ export function Encabezado() {
       </div>
       <div className="h-1.5 bg-rosa" />
       <nav className="border-b-2 border-borde bg-lavanda">
-        <div className="mx-auto flex max-w-5xl gap-6 px-4">
+        <div className="mx-auto flex max-w-5xl gap-6 overflow-x-auto px-4">
           {ENLACES[usuario.rol].map((e) => (
             <Link
               key={e.href}
               href={e.href}
-              className={`border-b-4 py-3 text-sm ${
+              className={`shrink-0 border-b-4 py-3 text-sm ${
                 ruta === e.href ? "border-institucional font-semibold text-ciruela" : "border-transparent text-suave hover:text-tinta"
               }`}
             >

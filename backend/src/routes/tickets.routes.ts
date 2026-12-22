@@ -29,7 +29,7 @@ function validar<T extends z.ZodType>(esquema: T, cuerpo: unknown): z.infer<T> {
 const idDe = (req: { params: Record<string, string | string[] | undefined> }) => Number(req.params.id);
 
 const nuevoTicketSchema = z.object({
-  titulo: z.string().trim().min(1, "Escriba un título corto para identificar el problema.").max(120),
+  titulo: z.string().trim().min(1, "Indique qué ocurre o cuál es el problema.").max(120),
   categoriaId: z.number().int().positive("Seleccione una categoría."),
   subcategoriaId: z.number().int().positive().nullable().default(null),
   sedeId: z.number().int().positive("Seleccione una sede."),
@@ -37,7 +37,7 @@ const nuevoTicketSchema = z.object({
   pisoZona: z.string().trim().max(100).default(""),
   equipoActivo: z.string().trim().max(120).default(""),
   descripcion: z.string().trim().min(1, "Cuéntenos qué sucede y detalles.").max(4000),
-  alcance: z.enum(["solo_yo", "varias_personas", "todos"], { message: "Seleccione el alcance del problema." }),
+  alcance: z.string().trim().max(50).default(""),
   relacionadoId: z.number().int().positive().nullable().default(null),
 });
 
@@ -111,7 +111,7 @@ router.post("/:id/cerrar", requiereRol("tecnico"), async (req, res) => {
   res.json({ ok: true });
 });
 
-router.post("/:id/reabrir", requiereRol("reportante", "manager"), async (req, res) => {
+router.post("/:id/reabrir", requiereRol("manager"), async (req, res) => {
   await reabrirTicket(req.usuario!, idDe(req), validar(motivoSchema, req.body).motivo);
   res.json({ ok: true });
 });

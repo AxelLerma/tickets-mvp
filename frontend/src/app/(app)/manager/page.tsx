@@ -1,10 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { InsigniaEstado } from "@/components/Insignias";
 import { api, useAccion, useApi } from "@/lib/api";
 import { duracion, fechaHora } from "@/lib/formato";
+import type { Catalogos } from "@/lib/tipos";
 
 type Prioridad = "baja" | "normal" | "alta";
 type Capacidad = "disponible" | "balanceado" | "saturado";
@@ -35,6 +46,7 @@ interface TecnicoCarga {
   minutosSemana: number;
   cierresSemana: number;
   prioridadMaxima: Prioridad | null;
+  puntos: number;
   capacidad: Capacidad;
 }
 
@@ -60,7 +72,7 @@ interface Panel {
 const ETIQUETA_CAPACIDAD: Record<Capacidad, string> = {
   disponible: "Disponible",
   balanceado: "Balanceado",
-  saturado: "Saturado",
+  saturado: "Sobrecargado",
 };
 
 const ESTILO_CAPACIDAD: Record<Capacidad, string> = {
@@ -69,7 +81,17 @@ const ESTILO_CAPACIDAD: Record<Capacidad, string> = {
   saturado: "border-rosa bg-rosa text-white",
 };
 
-const ETIQUETA_PRIORIDAD: Record<Prioridad, string> = { baja: "Baja", normal: "Normal", alta: "Alta" };
+const COLOR_CAPACIDAD: Record<Capacidad, string> = {
+  disponible: "#0f766e",
+  balanceado: "#6b3a9a",
+  saturado: "#c2185b",
+};
+
+const ETIQUETA_PRIORIDAD: Record<Prioridad, string> = {
+  baja: "Bajo (1 pt)",
+  normal: "Medio (2 pts)",
+  alta: "Alto (3 pts)",
+};
 
 function Indicador({ valor, texto, alerta }: { valor: number; texto: string; alerta?: boolean }) {
   return (
@@ -89,11 +111,15 @@ function InsigniaCapacidad({ valor }: { valor: Capacidad }) {
 }
 
 function InsigniaRiesgo({ valor }: { valor: Riesgo }) {
-  if (!valor) return <span className="text-suave">—</span>;
+  if (!valor) return null;
   return valor === "vencido" ? (
-    <span className="text-sm font-semibold text-error">Vencido</span>
+    <span className="mt-0.5 inline-block rounded border border-error/40 bg-error/10 px-1.5 py-0.5 text-[11px] font-semibold text-error">
+      Vencido
+    </span>
   ) : (
-    <span className="text-sm font-semibold text-rosa">En riesgo</span>
+    <span className="mt-0.5 inline-block rounded border border-rosa/40 bg-rosa/10 px-1.5 py-0.5 text-[11px] font-semibold text-rosa">
+      En riesgo
+    </span>
   );
 }
 
@@ -134,12 +160,21 @@ function TablaPeriodos({ titulo, filas }: { titulo: string; filas: Periodos[] })
 export default function PanelOperativo() {
   const [dias, setDias] = useState(30);
   const { datos, error, cargando, recargar } = useApi<Panel>(`/manager/dashboard?dias=${dias}`);
+  const { datos: catalogos } = useApi<Catalogos>("/catalogos");
   const { error: errorAccion, ocupado, ejecutar } = useAccion(recargar);
-  const [soloAtencion, setSoloAtencion] = useState(true);
+  const [filtroRegion, setFiltroRegion] = useState("");
+  const [filtroCategoria, setFiltroCategoria] = useState("");
   const [seleccion, setSeleccion] = useState<number[]>([]);
   const [tecnicoId, setTecnicoId] = useState("");
   const [comentario, setComentario] = useState("");
   const [aviso, setAviso] = useState<string | null>(null);
+  const [modalAccion, setModalAccion] = useState<{
+    tipo: "espera" | "cancelar" | "reasignar";
+    ticket: TicketGestion;
+  } | null>(null);
+  const [motivoId, setMotivoId] = useState("");
+  const [detalleAccion, setDetalleAccion] = useState("");
+  const [tecnicoModalId, setTecnicoModalId] = useState("");
 
   const recargarRef = useRef(recargar);
   useEffect(() => {
@@ -152,13 +187,58 @@ export default function PanelOperativo() {
     return () => clearInterval(intervalo);
   }, []);
 
-  const visibles = datos ? datos.tickets.filter((t) => !soloAtencion || t.estado === "nuevo" || t.riesgo) : [];
+  const regionesDisponibles = useMemo(() => {
+    if (!datos) return [];
+    const set = new Set<string>();
+    for (const t of datos.tecnicos) {
+      if (t.region) set.add(t.region);
+    }
+    return Array.from(set).sort();
+  }, [datos]);
+
+  const categoriasDisponibles = useMemo(() => {
+    if (!datos) return [];
+    const set = new Set<string>();
+    for (const t of datos.tickets) {
+      if (t.categoria) set.add(t.categoria);
+    }
+    return Array.from(set).sort();
+  }, [datos]);
+
+  const tecnicosFiltrados = useMemo(() => {
+    if (!datos) return [];
+    return datos.tecnicos.filter((t) => !filtroRegion || t.region === filtroRegion);
+  }, [datos, filtroRegion]);
+
+  const visibles = useMemo(() => {
+    if (!datos) return [];
+    return datos.tickets.filter((t) => !filtroCategoria || t.categoria === filtroCategoria);
+  }, [datos, filtroCategoria]);
+
   const idsVisibles = new Set(visibles.map((t) => t.id));
   const elegidos = seleccion.filter((id) => idsVisibles.has(id));
   const todosElegidos = visibles.length > 0 && elegidos.length === visibles.length;
 
+  const graficaCarga = useMemo(
+    () =>
+      tecnicosFiltrados.map((t) => ({
+        nombre: t.nombre.split(" ")[0],
+        completo: t.nombre,
+        activos: t.activos,
+        puntos: t.puntos,
+        capacidad: t.capacidad,
+      })),
+    [tecnicosFiltrados],
+  );
+
   function alternar(id: number) {
     setSeleccion((actual) => (actual.includes(id) ? actual.filter((x) => x !== id) : [...actual, id]));
+  }
+
+  function elegirMenosCargado() {
+    if (tecnicosFiltrados.length === 0) return;
+    const ordenado = [...tecnicosFiltrados].sort((a, b) => a.puntos - b.puntos || a.activos - b.activos || a.vencidos - b.vencidos);
+    setTecnicoId(String(ordenado[0].id));
   }
 
   function reasignar() {
@@ -178,7 +258,74 @@ export default function PanelOperativo() {
     setAviso(null);
     ejecutar(async () => {
       await api(`/manager/tickets/${t.id}/prioridad`, { method: "PATCH", body: JSON.stringify({ prioridad }) });
-      setAviso(`Prioridad de ${t.folio} actualizada a ${prioridad}.`);
+      setAviso(`Nivel de ${t.folio} actualizado a ${ETIQUETA_PRIORIDAD[prioridad as Prioridad]}.`);
+    });
+  }
+
+  function cambiarModalidadTicket(t: TicketGestion, modalidad: "remoto" | "presencial") {
+    setAviso(null);
+    ejecutar(async () => {
+      await api(`/manager/tickets/${t.id}/modalidad`, {
+        method: "PATCH",
+        body: JSON.stringify({ modalidad }),
+      });
+      setAviso(
+        `Modalidad de ${t.folio} marcada como ${modalidad === "presencial" ? "Presencial (Alto · 3 pts)" : "En línea (Bajo · 1 pt)"}.`,
+      );
+    });
+  }
+
+  function reanudarTicket(t: TicketGestion) {
+    setAviso(null);
+    ejecutar(async () => {
+      await api(`/tickets/${t.id}/espera/terminar`, { method: "POST" });
+      setAviso(`Ticket ${t.folio} reanudado.`);
+    });
+  }
+
+  function confirmarModalAccion() {
+    if (!modalAccion) return;
+    const { tipo, ticket } = modalAccion;
+
+    if (tipo === "reasignar") {
+      if (!tecnicoModalId) return;
+      setAviso(null);
+      ejecutar(async () => {
+        await api("/manager/reasignar", {
+          method: "POST",
+          body: JSON.stringify({
+            ticketIds: [ticket.id],
+            tecnicoId: Number(tecnicoModalId),
+            comentario: detalleAccion,
+          }),
+        });
+        setAviso(`Ticket ${ticket.folio} reasignado correctamente.`);
+        setModalAccion(null);
+        setTecnicoModalId("");
+        setDetalleAccion("");
+      });
+      return;
+    }
+
+    if (!motivoId) return;
+    setAviso(null);
+    ejecutar(async () => {
+      if (tipo === "espera") {
+        await api(`/tickets/${ticket.id}/espera`, {
+          method: "POST",
+          body: JSON.stringify({ motivoId: Number(motivoId), detalle: detalleAccion }),
+        });
+        setAviso(`Ticket ${ticket.folio} puesto en espera.`);
+      } else {
+        await api(`/tickets/${ticket.id}/cancelar`, {
+          method: "POST",
+          body: JSON.stringify({ motivoId: Number(motivoId), detalle: detalleAccion }),
+        });
+        setAviso(`Ticket ${ticket.folio} cancelado.`);
+      }
+      setModalAccion(null);
+      setMotivoId("");
+      setDetalleAccion("");
     });
   }
 
@@ -188,7 +335,7 @@ export default function PanelOperativo() {
         <h1 className="text-xl font-semibold tracking-tight text-ciruela">Panel operativo</h1>
         <div className="flex items-center gap-2">
           <label htmlFor="dias" className="text-sm text-suave">
-            Periodo para reabiertos y repetidos
+            Periodo
           </label>
           <select id="dias" value={dias} onChange={(e) => setDias(Number(e.target.value))} className="entrada w-auto py-2">
             <option value={7}>7 días</option>
@@ -205,60 +352,275 @@ export default function PanelOperativo() {
 
       {datos && (
         <div className="space-y-8">
-          <section className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <Indicador valor={datos.totales.abiertos} texto="Abiertos" />
             <Indicador valor={datos.totales.sinAsignar} texto="Sin asignar" alerta />
             <Indicador valor={datos.totales.enRiesgo} texto="En riesgo" alerta />
             <Indicador valor={datos.totales.vencidos} texto="Vencidos" alerta />
             <Indicador valor={datos.totales.reabiertos} texto={`Reabiertos (${dias} días)`} />
+            <Link href="/manager/reincidencias" className="block transition-opacity hover:opacity-85">
+              <Indicador
+                valor={datos.repetidos.categoriaSede.length + datos.repetidos.equipos.length}
+                texto={`Reincidencias (${dias} días)`}
+              />
+            </Link>
           </section>
 
-          <section>
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-sm font-semibold uppercase tracking-wide text-suave">
-                {soloAtencion ? "Requieren acción" : "Todos los tickets abiertos"}
-              </h2>
-              <label className="flex cursor-pointer items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={!soloAtencion}
-                  onChange={(e) => setSoloAtencion(!e.target.checked)}
-                  className="accent-institucional"
-                />
-                Mostrar todos los abiertos
-              </label>
-            </div>
-
-            <div className="panel mb-3 grid gap-3 p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-              <div>
-                <label htmlFor="tecnico" className="etiqueta">
-                  Asignar o reasignar a
-                </label>
-                <select id="tecnico" value={tecnicoId} onChange={(e) => setTecnicoId(e.target.value)} className="entrada">
-                  <option value="">Seleccione un técnico…</option>
-                  {datos.tecnicos.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.nombre} · {t.region ?? "Sin región"} · {ETIQUETA_CAPACIDAD[t.capacidad]} ({t.activos})
+          <section className="grid gap-4 lg:grid-cols-2">
+            <div className="panel p-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold uppercase tracking-wide text-suave">Carga activa por técnico (tickets)</h2>
+                <select
+                  aria-label="Filtrar técnicos por zona"
+                  value={filtroRegion}
+                  onChange={(e) => setFiltroRegion(e.target.value)}
+                  className="entrada w-auto py-1 text-xs"
+                >
+                  <option value="">Todas las zonas</option>
+                  {regionesDisponibles.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
                     </option>
                   ))}
                 </select>
               </div>
-              <div>
-                <label htmlFor="motivo" className="etiqueta">
-                  Comentario <span className="font-normal text-suave">(opcional)</span>
-                </label>
-                <input id="motivo" value={comentario} onChange={(e) => setComentario(e.target.value)} maxLength={500} className="entrada" />
+              <div className="h-64 w-full">
+                {graficaCarga.length === 0 ? (
+                  <p className="py-20 text-center text-sm text-suave">Sin técnicos para mostrar.</p>
+                ) : (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={graficaCarga} margin={{ top: 8, right: 12, left: -16, bottom: 8 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2d8ee" />
+                      <XAxis dataKey="nombre" tick={{ fontSize: 12 }} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
+                      <Tooltip
+                        formatter={(value) => [value, "Tickets activos"]}
+                        labelFormatter={(_label, payload) => payload?.[0]?.payload?.completo ?? ""}
+                      />
+                      <Bar dataKey="activos" radius={[4, 4, 0, 0]}>
+                        {graficaCarga.map((entry, idx) => (
+                          <Cell key={`cell-tickets-${idx}`} fill={COLOR_CAPACIDAD[entry.capacidad]} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                )}
               </div>
-              <button disabled={ocupado || elegidos.length === 0 || !tecnicoId} onClick={reasignar} className="boton">
-                Asignar seleccionados ({elegidos.length})
-              </button>
             </div>
 
-            <div className="panel overflow-x-auto">
+            <div className="panel p-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold uppercase tracking-wide text-suave">Puntos de trabajo por técnico</h2>
+                <span className="text-xs text-suave">Bajo 1 · Medio 2 · Alto 3 · Sobrecargado ≥ 8 pts</span>
+              </div>
+              <div className="h-64 w-full">
+                {graficaCarga.length === 0 ? (
+                  <p className="py-20 text-center text-sm text-suave">Sin técnicos para mostrar.</p>
+                ) : (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={graficaCarga} margin={{ top: 8, right: 12, left: -16, bottom: 8 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2d8ee" />
+                      <XAxis dataKey="nombre" tick={{ fontSize: 12 }} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 12 }} domain={[0, (max: number) => Math.max(10, max + 1)]} />
+                      <Tooltip
+                        formatter={(value) => [`${value} pts`, "Carga"]}
+                        labelFormatter={(_label, payload) => payload?.[0]?.payload?.completo ?? ""}
+                      />
+                      <Bar dataKey="puntos" radius={[4, 4, 0, 0]}>
+                        {graficaCarga.map((entry, idx) => (
+                          <Cell key={`cell-pts-${idx}`} fill={entry.puntos >= 8 ? "#c2185b" : entry.puntos >= 4 ? "#6b3a9a" : "#0f766e"} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold uppercase tracking-wide text-suave">Tickets abiertos</h2>
+                <span className="rounded-full bg-lavanda px-2 py-0.5 text-xs font-semibold text-ciruela">
+                  {visibles.length}
+                </span>
+              </div>
+              {categoriasDisponibles.length > 1 && (
+                <select
+                  aria-label="Filtrar por categoría"
+                  value={filtroCategoria}
+                  onChange={(e) => setFiltroCategoria(e.target.value)}
+                  className="entrada w-auto py-1.5 text-sm"
+                >
+                  <option value="">Todas las categorías</option>
+                  {categoriasDisponibles.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {elegidos.length > 0 && (
+              <div className="panel mb-3 grid gap-3 p-4 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end">
+                <div>
+                  <label htmlFor="tecnico" className="etiqueta">
+                    Asignar en bloque a ({elegidos.length})
+                  </label>
+                  <select id="tecnico" value={tecnicoId} onChange={(e) => setTecnicoId(e.target.value)} className="entrada">
+                    <option value="">Seleccione un técnico…</option>
+                    {tecnicosFiltrados.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.nombre} · {t.region ?? "Sin región"} · {ETIQUETA_CAPACIDAD[t.capacidad]} ({t.puntos} pts)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="motivo" className="etiqueta">
+                    Comentario <span className="font-normal text-suave">(opcional)</span>
+                  </label>
+                  <input id="motivo" value={comentario} onChange={(e) => setComentario(e.target.value)} maxLength={500} className="entrada" />
+                </div>
+                <button type="button" onClick={elegirMenosCargado} className="boton-secundario">
+                  Sugerir menos cargado
+                </button>
+                <button disabled={ocupado || !tecnicoId} onClick={reasignar} className="boton">
+                  Asignar seleccionados ({elegidos.length})
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-3 md:hidden">
+              {visibles.length === 0 && (
+                <div className="panel px-4 py-6 text-center text-sm text-suave">No hay tickets abiertos.</div>
+              )}
+              {visibles.map((t) => (
+                <div
+                  key={`mob-${t.id}`}
+                  className={`panel space-y-3 p-4 ${elegidos.includes(t.id) ? "bg-lavanda" : ""}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Seleccionar ${t.folio}`}
+                        checked={elegidos.includes(t.id)}
+                        onChange={() => alternar(t.id)}
+                        className="accent-institucional"
+                      />
+                      <Link href={`/tickets/${t.id}`} className="font-mono text-xs underline underline-offset-2">
+                        {t.folio}
+                      </Link>
+                    </div>
+                    <InsigniaEstado estado={t.estado} />
+                  </div>
+
+                  <div>
+                    <p className="font-medium leading-snug text-tinta">{t.titulo}</p>
+                    <p className="mt-0.5 text-xs text-suave">
+                      {t.sede} · Técnico: {t.tecnico ?? "Sin asignar"}
+                    </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                      <span className={t.riesgo === "vencido" ? "font-medium text-error" : "text-suave"}>
+                        Vence: {fechaHora(t.fechaObjetivo)}
+                      </span>
+                      <InsigniaRiesgo valor={t.riesgo} />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={`Nivel de ${t.folio}`}
+                      value={t.prioridad}
+                      disabled={ocupado}
+                      onChange={(e) => cambiarPrioridad(t, e.target.value)}
+                      className="entrada w-auto py-1 text-xs"
+                    >
+                      {(Object.keys(ETIQUETA_PRIORIDAD) as Prioridad[]).map((p) => (
+                        <option key={p} value={p}>
+                          {ETIQUETA_PRIORIDAD[p]}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={ocupado}
+                      onClick={() => cambiarModalidadTicket(t, "remoto")}
+                      className="cursor-pointer rounded border border-borde bg-white px-2 py-1 text-xs hover:bg-aqua-claro"
+                    >
+                      En línea
+                    </button>
+                    <button
+                      type="button"
+                      disabled={ocupado}
+                      onClick={() => cambiarModalidadTicket(t, "presencial")}
+                      className="cursor-pointer rounded border border-borde bg-white px-2 py-1 text-xs hover:bg-lavanda"
+                    >
+                      Presencial
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={ocupado}
+                      onClick={() => {
+                        setTecnicoModalId("");
+                        setDetalleAccion("");
+                        setModalAccion({ tipo: "reasignar", ticket: t });
+                      }}
+                      className="cursor-pointer rounded border border-institucional bg-white px-2 py-1.5 text-center text-xs font-medium text-institucional"
+                    >
+                      Reasignar
+                    </button>
+                    {t.estado === "en_espera" ? (
+                      <button
+                        type="button"
+                        disabled={ocupado}
+                        onClick={() => reanudarTicket(t)}
+                        className="cursor-pointer rounded border border-[#0f766e] bg-[#ccfbf1] px-2 py-1.5 text-center text-xs font-medium text-[#115e59]"
+                      >
+                        Reanudar
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={ocupado}
+                        onClick={() => {
+                          setMotivoId("");
+                          setDetalleAccion("");
+                          setModalAccion({ tipo: "espera", ticket: t });
+                        }}
+                        className="cursor-pointer rounded border border-[#d97706] bg-[#fef3c7] px-2 py-1.5 text-center text-xs font-medium text-[#92400e]"
+                      >
+                        En espera
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={ocupado}
+                      onClick={() => {
+                        setMotivoId("");
+                        setDetalleAccion("");
+                        setModalAccion({ tipo: "cancelar", ticket: t });
+                      }}
+                      className="cursor-pointer rounded border border-error bg-white px-2 py-1.5 text-center text-xs font-medium text-error"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="panel hidden overflow-x-auto md:block">
               <table className="w-full text-left text-sm">
                 <thead className="border-b-2 border-borde text-suave">
                   <tr>
-                    <th className="px-4 py-2">
+                    <th className="w-8 px-2.5 py-2">
                       <input
                         type="checkbox"
                         aria-label="Seleccionar todos"
@@ -267,27 +629,26 @@ export default function PanelOperativo() {
                         className="accent-institucional"
                       />
                     </th>
-                    <th className="px-4 py-2 font-medium">Folio</th>
-                    <th className="px-4 py-2 font-medium">Título</th>
-                    <th className="px-4 py-2 font-medium">Sede</th>
-                    <th className="px-4 py-2 font-medium">Prioridad</th>
-                    <th className="px-4 py-2 font-medium">Estado</th>
-                    <th className="px-4 py-2 font-medium">Técnico</th>
-                    <th className="px-4 py-2 font-medium">Vence</th>
-                    <th className="px-4 py-2 font-medium">Riesgo</th>
+                    <th className="px-2.5 py-2 font-medium">Folio</th>
+                    <th className="px-2.5 py-2 font-medium">Problema y sede</th>
+                    <th className="px-2.5 py-2 font-medium">Nivel y modalidad</th>
+                    <th className="px-2.5 py-2 font-medium">Estado</th>
+                    <th className="px-2.5 py-2 font-medium">Técnico</th>
+                    <th className="px-2.5 py-2 font-medium">Vence / Riesgo</th>
+                    <th className="px-2.5 py-2 font-medium">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-borde">
                   {visibles.length === 0 && (
                     <tr>
-                      <td colSpan={9} className="px-4 py-6 text-center text-suave">
-                        {soloAtencion ? "Ningún ticket requiere acción por ahora." : "No hay tickets abiertos."}
+                      <td colSpan={8} className="px-4 py-6 text-center text-suave">
+                        No hay tickets abiertos.
                       </td>
                     </tr>
                   )}
                   {visibles.map((t) => (
                     <tr key={t.id} className={elegidos.includes(t.id) ? "bg-lavanda" : "hover:bg-fondo"}>
-                      <td className="px-4 py-2">
+                      <td className="px-2.5 py-2.5 align-top">
                         <input
                           type="checkbox"
                           aria-label={`Seleccionar ${t.folio}`}
@@ -296,20 +657,22 @@ export default function PanelOperativo() {
                           className="accent-institucional"
                         />
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2 font-mono text-xs">
+                      <td className="whitespace-nowrap px-2.5 py-2.5 align-top font-mono text-xs">
                         <Link href={`/tickets/${t.id}`} className="underline underline-offset-2">
                           {t.folio}
                         </Link>
                       </td>
-                      <td className="px-4 py-2">{t.titulo}</td>
-                      <td className="whitespace-nowrap px-4 py-2">{t.sede}</td>
-                      <td className="px-4 py-2">
+                      <td className="min-w-[10rem] px-2.5 py-2.5 align-top">
+                        <p className="font-medium leading-tight">{t.titulo}</p>
+                        <p className="mt-0.5 text-xs text-suave">{t.sede}</p>
+                      </td>
+                      <td className="px-2.5 py-2.5 align-top">
                         <select
-                          aria-label={`Prioridad de ${t.folio}`}
+                          aria-label={`Nivel de ${t.folio}`}
                           value={t.prioridad}
                           disabled={ocupado}
                           onChange={(e) => cambiarPrioridad(t, e.target.value)}
-                          className="entrada w-28 py-1.5 text-sm"
+                          className="entrada w-28 py-1 text-xs"
                         >
                           {(Object.keys(ETIQUETA_PRIORIDAD) as Prioridad[]).map((p) => (
                             <option key={p} value={p}>
@@ -317,16 +680,87 @@ export default function PanelOperativo() {
                             </option>
                           ))}
                         </select>
+                        <div className="mt-1 flex gap-1">
+                          <button
+                            type="button"
+                            disabled={ocupado}
+                            onClick={() => cambiarModalidadTicket(t, "remoto")}
+                            className="cursor-pointer rounded border border-borde bg-white px-1.5 py-0.5 text-[10px] hover:bg-aqua-claro"
+                            title="En línea (Bajo · 1 pt)"
+                          >
+                            En línea
+                          </button>
+                          <button
+                            type="button"
+                            disabled={ocupado}
+                            onClick={() => cambiarModalidadTicket(t, "presencial")}
+                            className="cursor-pointer rounded border border-borde bg-white px-1.5 py-0.5 text-[10px] hover:bg-lavanda"
+                            title="Presencial (Alto · 3 pts)"
+                          >
+                            Presencial
+                          </button>
+                        </div>
                       </td>
-                      <td className="px-4 py-2">
+                      <td className="whitespace-nowrap px-2.5 py-2.5 align-top">
                         <InsigniaEstado estado={t.estado} />
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2">{t.tecnico ?? "—"}</td>
-                      <td className={`whitespace-nowrap px-4 py-2 ${t.riesgo === "vencido" ? "font-medium text-error" : ""}`}>
-                        {fechaHora(t.fechaObjetivo)}
-                      </td>
-                      <td className="px-4 py-2">
+                      <td className="whitespace-nowrap px-2.5 py-2.5 align-top">{t.tecnico ?? "—"}</td>
+                      <td className="whitespace-nowrap px-2.5 py-2.5 align-top text-xs">
+                        <p className={t.riesgo === "vencido" ? "font-medium text-error" : ""}>
+                          {fechaHora(t.fechaObjetivo)}
+                        </p>
                         <InsigniaRiesgo valor={t.riesgo} />
+                      </td>
+                      <td className="px-2.5 py-2.5 align-top">
+                        <div className="flex min-w-[7rem] flex-col gap-1">
+                          <button
+                            type="button"
+                            disabled={ocupado}
+                            onClick={() => {
+                              setTecnicoModalId("");
+                              setDetalleAccion("");
+                              setModalAccion({ tipo: "reasignar", ticket: t });
+                            }}
+                            className="cursor-pointer rounded border border-institucional bg-white px-2 py-1 text-center text-xs font-medium text-institucional hover:bg-aqua-claro"
+                          >
+                            Reasignar
+                          </button>
+                          {t.estado === "en_espera" ? (
+                            <button
+                              type="button"
+                              disabled={ocupado}
+                              onClick={() => reanudarTicket(t)}
+                              className="cursor-pointer rounded border border-[#0f766e] bg-[#ccfbf1] px-2 py-1 text-center text-xs font-medium text-[#115e59] hover:bg-[#99f6e4]"
+                            >
+                              Reanudar
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={ocupado}
+                              onClick={() => {
+                                setMotivoId("");
+                                setDetalleAccion("");
+                                setModalAccion({ tipo: "espera", ticket: t });
+                              }}
+                              className="cursor-pointer rounded border border-[#d97706] bg-[#fef3c7] px-2 py-1 text-center text-xs font-medium text-[#92400e] hover:bg-[#fde68a]"
+                            >
+                              En espera
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={ocupado}
+                            onClick={() => {
+                              setMotivoId("");
+                              setDetalleAccion("");
+                              setModalAccion({ tipo: "cancelar", ticket: t });
+                            }}
+                            className="cursor-pointer rounded border border-error bg-white px-2 py-1 text-center text-xs font-medium text-error hover:bg-error hover:text-white"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -337,29 +771,59 @@ export default function PanelOperativo() {
 
           <section>
             <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-suave">Carga por técnico</h2>
-            <div className="panel overflow-x-auto">
+            <div className="grid gap-3 md:hidden">
+              {tecnicosFiltrados.map((t) => (
+                <div key={`mob-tec-${t.id}`} className="panel space-y-2 p-4 text-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-medium text-tinta">{t.nombre}</p>
+                      <p className="text-xs text-suave">{t.region ?? "Sin región"}</p>
+                    </div>
+                    <InsigniaCapacidad valor={t.capacidad} />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 border-t border-borde pt-2 text-center text-xs">
+                    <div>
+                      <p className={`text-base font-semibold ${t.puntos >= 8 ? "text-rosa" : "text-ciruela"}`}>{t.puntos}</p>
+                      <p className="text-suave">Puntos</p>
+                    </div>
+                    <div>
+                      <p className="text-base font-semibold text-tinta">{t.activos}</p>
+                      <p className="text-suave">Activos</p>
+                    </div>
+                    <div>
+                      <p className="text-base font-semibold text-tinta">
+                        <span className={t.vencidos > 0 ? "text-error" : ""}>{t.vencidos}</span> / {t.porVencer}
+                      </p>
+                      <p className="text-suave">Venc. / Riesgo</p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="panel hidden overflow-x-auto md:block">
               <table className="w-full text-left text-sm">
                 <thead className="border-b-2 border-borde text-suave">
                   <tr>
                     <th className="px-4 py-2 font-medium">Técnico</th>
                     <th className="px-4 py-2 font-medium">Región</th>
                     <th className="px-4 py-2 font-medium">Capacidad</th>
+                    <th className="px-4 py-2 text-right font-medium">Puntos</th>
                     <th className="px-4 py-2 text-right font-medium">Activos</th>
                     <th className="px-4 py-2 text-right font-medium">En proceso</th>
                     <th className="px-4 py-2 text-right font-medium">Vencidos / por vencer</th>
                     <th className="px-4 py-2 text-right font-medium">Horas (semana)</th>
                     <th className="px-4 py-2 text-right font-medium">Cierres (semana)</th>
-                    <th className="px-4 py-2 font-medium">Prioridad más alta</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-borde">
-                  {datos.tecnicos.map((t) => (
+                  {tecnicosFiltrados.map((t) => (
                     <tr key={t.id}>
                       <td className="whitespace-nowrap px-4 py-2">{t.nombre}</td>
                       <td className="px-4 py-2">{t.region ?? "—"}</td>
                       <td className="px-4 py-2">
                         <InsigniaCapacidad valor={t.capacidad} />
                       </td>
+                      <td className={`px-4 py-2 text-right font-semibold ${t.puntos >= 8 ? "text-rosa" : ""}`}>{t.puntos}</td>
                       <td className="px-4 py-2 text-right">{t.activos}</td>
                       <td className="px-4 py-2 text-right">{t.enProceso}</td>
                       <td className="px-4 py-2 text-right">
@@ -367,15 +831,13 @@ export default function PanelOperativo() {
                       </td>
                       <td className="whitespace-nowrap px-4 py-2 text-right">{duracion(t.minutosSemana)}</td>
                       <td className="px-4 py-2 text-right">{t.cierresSemana}</td>
-                      <td className="px-4 py-2">{t.prioridadMaxima ? ETIQUETA_PRIORIDAD[t.prioridadMaxima] : "—"}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
             <p className="mt-2 text-xs text-suave">
-              La capacidad se calcula con el número de tickets abiertos y su prioridad (alta pesa 3, normal 2, baja 1). La decisión de
-              reasignar es de la coordinación.
+              La carga en puntos suma los tickets abiertos por nivel: Bajo = 1 pt, Medio = 2 pts, Alto = 3 pts. De 8 a 10 o más puntos se marca como Sobrecargado.
             </p>
           </section>
 
@@ -387,54 +849,134 @@ export default function PanelOperativo() {
             </div>
           </section>
 
-          <section className="grid gap-6 lg:grid-cols-2">
-            <div>
-              <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-suave">Reabiertos ({dias} días)</h2>
-              <div className="panel">
-                {datos.reabiertos.length === 0 && <p className="px-4 py-4 text-sm text-suave">Sin reaperturas en el periodo.</p>}
-                <ul className="divide-y divide-borde text-sm">
-                  {datos.reabiertos.map((r) => (
-                    <li key={r.id} className="px-4 py-3">
-                      <Link href={`/tickets/${r.id}`} className="font-mono text-xs underline underline-offset-2">
-                        {r.folio}
-                      </Link>{" "}
-                      {r.titulo}
-                      <p className="text-xs text-suave">
-                        {r.categoria} · {r.tecnico ?? "Sin técnico"} · {fechaHora(r.reabiertoEn)}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-
-            <div>
-              <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-suave">Problemas repetidos ({dias} días)</h2>
-              <div className="panel">
-                {datos.repetidos.categoriaSede.length === 0 && datos.repetidos.equipos.length === 0 && (
-                  <p className="px-4 py-4 text-sm text-suave">No se detectan repeticiones en el periodo.</p>
-                )}
-                <ul className="divide-y divide-borde text-sm">
-                  {datos.repetidos.categoriaSede.map((r) => (
-                    <li key={`${r.categoria}-${r.sede}`} className="flex justify-between gap-3 px-4 py-3">
-                      <span>
-                        {r.categoria} <span className="text-suave">en {r.sede}</span>
-                      </span>
-                      <span className="font-semibold text-ciruela">{r.total} tickets</span>
-                    </li>
-                  ))}
-                  {datos.repetidos.equipos.map((r) => (
-                    <li key={r.equipo} className="flex justify-between gap-3 px-4 py-3">
-                      <span>
-                        Equipo <span className="font-mono text-xs">{r.equipo}</span>
-                      </span>
-                      <span className="font-semibold text-ciruela">{r.total} tickets</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+          <section>
+            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-suave">Reabiertos ({dias} días)</h2>
+            <div className="panel">
+              {datos.reabiertos.length === 0 && <p className="px-4 py-4 text-sm text-suave">Sin reaperturas en el periodo.</p>}
+              <ul className="divide-y divide-borde text-sm">
+                {datos.reabiertos.map((r) => (
+                  <li key={r.id} className="px-4 py-3">
+                    <Link href={`/tickets/${r.id}`} className="font-mono text-xs underline underline-offset-2">
+                      {r.folio}
+                    </Link>{" "}
+                    {r.titulo}
+                    <p className="text-xs text-suave">
+                      {r.categoria} · {r.tecnico ?? "Sin técnico"} · {fechaHora(r.reabiertoEn)}
+                    </p>
+                  </li>
+                ))}
+              </ul>
             </div>
           </section>
+        </div>
+      )}
+
+      {modalAccion && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setModalAccion(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="panel w-full max-w-md space-y-4 bg-white p-6" onClick={(e) => e.stopPropagation()}>
+            <h2 className="text-base font-semibold text-ciruela">
+              {modalAccion.tipo === "reasignar"
+                ? `Reasignar ticket: ${modalAccion.ticket.folio}`
+                : modalAccion.tipo === "espera"
+                  ? `Poner en espera: ${modalAccion.ticket.folio}`
+                  : `Cancelar ticket: ${modalAccion.ticket.folio}`}
+            </h2>
+            <p className="text-sm text-suave">
+              {modalAccion.ticket.titulo} · {modalAccion.ticket.sede}
+            </p>
+
+            {modalAccion.tipo === "reasignar" ? (
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label htmlFor="modal-tecnico" className="etiqueta mb-0">
+                    Nuevo técnico
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (tecnicosFiltrados.length === 0) return;
+                      const ordenado = [...tecnicosFiltrados].sort(
+                        (a, b) => a.puntos - b.puntos || a.activos - b.activos || a.vencidos - b.vencidos,
+                      );
+                      setTecnicoModalId(String(ordenado[0].id));
+                    }}
+                    className="cursor-pointer text-xs font-medium text-institucional underline underline-offset-2"
+                  >
+                    Sugerir menos cargado
+                  </button>
+                </div>
+                <select
+                  id="modal-tecnico"
+                  value={tecnicoModalId}
+                  onChange={(e) => setTecnicoModalId(e.target.value)}
+                  className="entrada"
+                >
+                  <option value="">Seleccione un técnico…</option>
+                  {tecnicosFiltrados.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nombre} · {t.region ?? "Sin región"} · {ETIQUETA_CAPACIDAD[t.capacidad]} ({t.puntos} pts)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label htmlFor="modal-motivo" className="etiqueta">
+                  {modalAccion.tipo === "espera" ? "Motivo de la espera" : "Motivo de la cancelación"}
+                </label>
+                <select
+                  id="modal-motivo"
+                  value={motivoId}
+                  onChange={(e) => setMotivoId(e.target.value)}
+                  className="entrada"
+                >
+                  <option value="">Seleccione un motivo…</option>
+                  {(modalAccion.tipo === "espera"
+                    ? catalogos?.motivos.espera
+                    : catalogos?.motivos.cancelacion
+                  )?.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="modal-detalle" className="etiqueta">
+                {modalAccion.tipo === "reasignar" ? "Comentario" : "Detalle"}{" "}
+                <span className="font-normal text-suave">(opcional)</span>
+              </label>
+              <textarea
+                id="modal-detalle"
+                rows={3}
+                maxLength={1000}
+                value={detalleAccion}
+                onChange={(e) => setDetalleAccion(e.target.value)}
+                className="entrada"
+              />
+            </div>
+
+            <div className="flex justify-end gap-3">
+              <button type="button" onClick={() => setModalAccion(null)} className="boton-secundario">
+                Volver
+              </button>
+              <button
+                type="button"
+                disabled={ocupado || (modalAccion.tipo === "reasignar" ? !tecnicoModalId : !motivoId)}
+                onClick={confirmarModalAccion}
+                className="boton"
+              >
+                Confirmar
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </>

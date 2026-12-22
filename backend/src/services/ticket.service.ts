@@ -150,6 +150,9 @@ export async function crearTicket(reportanteId: number, datos: NuevoTicket): Pro
 
     const ahora = new Date();
     const { prioridad, minutosObjetivo } = await calcularPrioridadYObjetivo(datos.categoriaId, datos.subcategoriaId);
+    const modalidadValor = (datos as { modalidad?: string | null }).modalidad ?? null;
+    const prioridadFinal =
+      modalidadValor === "presencial" ? "alta" : modalidadValor === "remoto" ? "baja" : prioridad;
     const objetivo = new Date(ahora.getTime() + minutosObjetivo * 60_000);
 
     const nuevoId = await insertar(
@@ -167,11 +170,13 @@ export async function crearTicket(reportanteId: number, datos: NuevoTicket): Pro
         datos.equipoActivo || null,
         datos.descripcion,
         datos.alcance || null,
-        prioridad,
+        prioridadFinal,
         ESTADOS.NUEVO,
         reportanteId,
         ahora.toISOString(),
         objetivo.toISOString(),
+        modalidadValor,
+        false,
       ],
     );
 

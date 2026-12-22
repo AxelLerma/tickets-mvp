@@ -1,9 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
+import { InsigniaEstado } from "@/components/Insignias";
 import { useApi } from "@/lib/api";
-import { fechaHora } from "@/lib/formato";
 import type { Opcion } from "@/lib/tipos";
 
 const REPORTES: [string, string][] = [
@@ -15,9 +14,11 @@ const REPORTES: [string, string][] = [
 ];
 
 const ESTADOS: [string, string][] = [
+  ["", "Todos"],
   ["nuevo", "Nuevo"],
   ["asignado", "Asignado"],
   ["en_proceso", "En proceso"],
+  ["en_espera", "En espera"],
   ["listo_para_cerrar", "Listo para cerrar"],
   ["cerrado", "Cerrado"],
   ["reabierto", "Reabierto"],
@@ -87,7 +88,6 @@ export default function Historial() {
   });
 
   const { datos: opciones } = useApi<OpcionesRespuesta>("/reportes/opciones");
-
   const usaEstado = filtros.tipo !== "carga";
 
   const p = new URLSearchParams();
@@ -102,7 +102,6 @@ export default function Historial() {
   const qs = p.toString();
 
   const { datos, error, cargando } = useApi<Reporte>(`/reportes/${filtros.tipo}?${qs}`);
-
   const columnasTextoLargo = ["resumen", "ubicacion", "titulo", "motivo", "folios"];
 
   function exportarCsv() {
@@ -170,15 +169,18 @@ export default function Historial() {
             value={filtros.tipo}
             onChange={(e) => {
               const valor = e.target.value;
-              setFiltros((f) => ({ ...f, tipo: valor }));
-              if (valor !== "cerrados" && valor !== "actividades") {
-                setFiltros((f) => ({ ...f, estado: "" }));
-              }
+              setFiltros((f) => ({
+                ...f,
+                tipo: valor,
+                estado: valor !== "cerrados" && valor !== "actividades" ? "" : f.estado,
+              }));
             }}
             className="entrada"
           >
             {REPORTES.map(([valor, nombre]) => (
-              <option key={valor} value={valor}>{nombre}</option>
+              <option key={valor} value={valor}>
+                {nombre}
+              </option>
             ))}
           </select>
         </div>
@@ -218,7 +220,9 @@ export default function Historial() {
           >
             <option value="">Todas</option>
             {opciones?.sedes.map((s) => (
-              <option key={s.id} value={s.id}>{s.nombre}</option>
+              <option key={s.id} value={s.id}>
+                {s.nombre}
+              </option>
             ))}
           </select>
         </div>
@@ -234,7 +238,9 @@ export default function Historial() {
           >
             <option value="">Todas</option>
             {opciones?.categorias.map((c) => (
-              <option key={c.id} value={c.id}>{c.nombre}</option>
+              <option key={c.id} value={c.id}>
+                {c.nombre}
+              </option>
             ))}
           </select>
         </div>
@@ -250,7 +256,9 @@ export default function Historial() {
           >
             <option value="">Todos</option>
             {opciones?.tecnicos.map((t) => (
-              <option key={t.id} value={t.id}>{t.nombre}</option>
+              <option key={t.id} value={t.id}>
+                {t.nombre}
+              </option>
             ))}
           </select>
         </div>
@@ -266,7 +274,9 @@ export default function Historial() {
               className="entrada"
             >
               {ESTADOS.map(([valor, nombre]) => (
-                <option key={valor} value={valor}>{nombre}</option>
+                <option key={valor} value={valor}>
+                  {nombre}
+                </option>
               ))}
             </select>
           </div>
@@ -283,12 +293,14 @@ export default function Historial() {
           >
             <option value="">Todas</option>
             {PRIORIDADES.map(([valor, nombre]) => (
-              <option key={valor} value={valor}>{nombre}</option>
+              <option key={valor} value={valor}>
+                {nombre}
+              </option>
             ))}
           </select>
         </div>
-        <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-end gap-3">
-          <span className="text-xs text-suave ml-2">
+        <div className="flex flex-wrap items-end gap-3 sm:col-span-2 lg:col-span-5">
+          <span className="ml-2 text-xs text-suave">
             Si deja las fechas vacías se usan los últimos 30 días.
           </span>
         </div>
@@ -323,10 +335,10 @@ export default function Historial() {
 
           <div className="panel overflow-x-auto">
             <table className="w-full text-left text-sm" id="tabla-reporte">
-              <thead className="bg-institucional text-white border-b-2 border-borde">
+              <thead className="border-b-2 border-borde bg-institucional text-white">
                 <tr>
                   {datos.columnas.map((c) => (
-                    <th key={c.clave} className="px-4 py-2.5 text-white font-semibold whitespace-nowrap">
+                    <th key={c.clave} className="whitespace-nowrap px-4 py-2.5 font-semibold text-white">
                       {c.titulo}
                     </th>
                   ))}
@@ -345,9 +357,15 @@ export default function Historial() {
                     {datos.columnas.map((c) => (
                       <td
                         key={c.clave}
-                        className={`px-4 py-2 align-top ${columnasTextoLargo.includes(c.clave) ? "whitespace-normal break-words" : "whitespace-nowrap"}`}
+                        className={`px-4 py-2 align-top ${
+                          columnasTextoLargo.includes(c.clave) ? "whitespace-normal break-words" : "whitespace-nowrap"
+                        }`}
                       >
-                        {fila[c.clave]}
+                        {c.clave === "estado" && typeof fila[c.clave] === "string" ? (
+                          <InsigniaEstado estado={String(fila[c.clave])} />
+                        ) : (
+                          fila[c.clave]
+                        )}
                       </td>
                     ))}
                   </tr>

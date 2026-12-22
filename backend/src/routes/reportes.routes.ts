@@ -5,7 +5,7 @@ import { ESTADOS } from "../core/estados";
 import { consultar } from "../db/connection";
 import { autenticar, requiereRol } from "../middleware/auth";
 import { aCsv, aPdf } from "../services/exportacion.service";
-import { fechaHora, generarReporte, TIPOS_REPORTE, type Filtros, type TipoReporte } from "../services/reporte.service";
+import { fechaHora, generarReporte, resumenTotal, TIPOS_REPORTE, type Filtros, type TipoReporte } from "../services/reporte.service";
 
 const router = Router();
 router.use(autenticar, requiereRol("manager"));
@@ -16,6 +16,8 @@ const entero = z.coerce.number({ message: "Filtro no válido." }).int("Filtro no
 const filtrosSchema = z.object({
   desde: fecha.optional(),
   hasta: fecha.optional(),
+  regionId: entero.optional(),
+  ingPrincipalId: entero.optional(),
   sedeId: entero.optional(),
   categoriaId: entero.optional(),
   tecnicoId: entero.optional(),
@@ -52,6 +54,8 @@ function tipoDe(valor: string | string[] | undefined): TipoReporte {
 
 async function descripcionFiltros(f: Filtros): Promise<string> {
   const partes = [`Del ${f.desde} al ${f.hasta}`];
+  if (f.regionId) partes.push(`Zona: ${(await consultar<{ nombre: string }>("SELECT nombre FROM regiones WHERE id = ?", [f.regionId]))[0]?.nombre ?? f.regionId}`);
+  if (f.ingPrincipalId) partes.push(`Ing. principal: ${(await consultar<{ nombre: string }>("SELECT nombre FROM usuarios WHERE id = ?", [f.ingPrincipalId]))[0]?.nombre ?? f.ingPrincipalId}`);
   if (f.sedeId) partes.push(`Sede: ${(await consultar<{ nombre: string }>("SELECT nombre FROM sedes WHERE id = ?", [f.sedeId]))[0]?.nombre ?? f.sedeId}`);
   if (f.categoriaId) partes.push(`Categoría: ${(await consultar<{ nombre: string }>("SELECT nombre FROM categorias WHERE id = ?", [f.categoriaId]))[0]?.nombre ?? f.categoriaId}`);
   if (f.tecnicoId) partes.push(`Técnico: ${(await consultar<{ nombre: string }>("SELECT nombre FROM usuarios WHERE id = ?", [f.tecnicoId]))[0]?.nombre ?? f.tecnicoId}`);
@@ -62,10 +66,22 @@ async function descripcionFiltros(f: Filtros): Promise<string> {
 
 router.get("/opciones", async (_req, res) => {
   res.json({
+    regiones: await consultar("SELECT id, nombre FROM regiones ORDER BY nombre"),
     sedes: await consultar("SELECT id, nombre FROM sedes ORDER BY nombre"),
     categorias: await consultar("SELECT id, nombre FROM categorias ORDER BY nombre"),
     tecnicos: await consultar("SELECT id, nombre FROM usuarios WHERE rol = 'tecnico' ORDER BY nombre"),
+    ingenierosPrincipales: await consultar(
+      `SELECT DISTINCT u.id, u.nombre
+         FROM sedes s
+         JOIN usuarios u ON u.id = s.ing_principal_id
+        ORDER BY u.nombre`,
+    ),
   });
+});
+
+router.get("/resumen-total", async (req, res) => {
+  const filtros = filtrosDe(req.query);
+  res.json(await resumenTotal(filtros));
 });
 
 router.get("/:tipo", async (req, res) => {

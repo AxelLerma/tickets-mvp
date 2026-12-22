@@ -7,8 +7,21 @@ router.use(autenticar);
 
 router.get("/", async (req, res) => {
   const notificaciones = await consultar(
-    `SELECT id, ticket_id, tipo, titulo, mensaje, creada_en, leida_en
-       FROM notificaciones WHERE usuario_id = ? ORDER BY id DESC LIMIT 30`,
+    `SELECT n.id, n.ticket_id, n.tipo, n.titulo, n.mensaje, n.creada_en, n.leida_en,
+            (
+              SELECT e.id
+                FROM ticket_evidencias e
+               WHERE e.ticket_id = n.ticket_id
+                 AND e.etapa = 'inicial_reportante'
+                 AND e.reemplazada_por_id IS NULL
+                 AND e.mime_type LIKE 'image/%'
+               ORDER BY e.id ASC
+               LIMIT 1
+            ) AS evidencia_id
+       FROM notificaciones n
+      WHERE n.usuario_id = ?
+      ORDER BY n.id DESC
+      LIMIT 30`,
     [req.usuario!.id],
   );
   const sinLeer = await uno<{ n: number }>(

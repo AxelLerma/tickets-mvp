@@ -7,6 +7,8 @@ export type TipoReporte = (typeof TIPOS_REPORTE)[number];
 export interface Filtros {
   desde: string;
   hasta: string;
+  regionId?: number;
+  ingPrincipalId?: number;
   sedeId?: number;
   categoriaId?: number;
   tecnicoId?: number;
@@ -32,6 +34,22 @@ export interface Reporte {
   resumen: string | null;
 }
 
+export interface ResumenTotal {
+  totales: {
+    total: number;
+    abiertos: number;
+    enEspera: number;
+    cerrados: number;
+    vencidos: number;
+    cancelados: number;
+  };
+  tendencia: {
+    fecha: string;
+    creados: number;
+    cerrados: number;
+  }[];
+}
+
 const ZONA = "America/Mexico_City";
 const LIMITE = 5000;
 const INICIO = `((?::date)::timestamp AT TIME ZONE '${ZONA}')`;
@@ -53,6 +71,8 @@ class Condiciones {
 
   ticket(f: Filtros, opciones: { tecnico?: boolean; estado?: boolean } = {}): this {
     const { tecnico = true, estado = true } = opciones;
+    if (f.regionId) this.agregar("s.region_id = ?", f.regionId);
+    if (f.ingPrincipalId) this.agregar("s.ing_principal_id = ?", f.ingPrincipalId);
     if (f.sedeId) this.agregar("t.sede_id = ?", f.sedeId);
     if (f.categoriaId) this.agregar("t.categoria_id = ?", f.categoriaId);
     if (tecnico && f.tecnicoId) this.agregar("t.tecnico_id = ?", f.tecnicoId);
@@ -76,6 +96,7 @@ const ETIQUETA_ESTADO: Record<string, string> = {
   nuevo: "Nuevo",
   asignado: "Asignado",
   en_proceso: "En proceso",
+  en_espera: "En espera",
   listo_para_cerrar: "Listo para cerrar",
   cerrado: "Cerrado",
   reabierto: "Reabierto",
@@ -90,7 +111,7 @@ async function cerrados(f: Filtros): Promise<Reporte> {
     cerradoEn: string;
     categoria: string;
     sede: string;
-    area: string;
+    area: string | null;
     tecnico: string | null;
     prioridad: string;
     resumen: string | null;
@@ -132,12 +153,12 @@ async function cerrados(f: Filtros): Promise<Reporte> {
       folio: r.folio,
       cierre: fechaHora(r.cerradoEn),
       categoria: r.categoria,
-      ubicacion: `${r.sede} · ${r.area}`,
+      ubicacion: r.area ? `${r.sede} · ${r.area}` : r.sede,
       tecnico: r.tecnico ?? "—",
       prioridad: ETIQUETA_PRIORIDAD[r.prioridad],
       resumen: r.resumen ?? "—",
       evidencias: r.evidencias,
-      estado: ETIQUETA_ESTADO[r.estado],
+      estado: ETIQUETA_ESTADO[r.estado] ?? r.estado,
     })),
     resumen: `${filas.length} ticket(s) cerrados en el periodo.`,
   };
@@ -149,7 +170,7 @@ async function carga(f: Filtros): Promise<Reporte> {
 
   const cAsig = new Condiciones().agregar("t.tecnico_id IS NOT NULL").rango("t.asignado_en", f).ticket(f, { tecnico: false, estado: false });
   const asignados = await porTecnico(
-    `SELECT t.tecnico_id, COUNT(*) AS n FROM tickets t ${cAsig.donde} GROUP BY t.tecnico_id`,
+    `SELECT t.tecnico_id, COUNT(*) AS n FROM tickets t JOIN sedes s ON s.id = t.sede_id ${cAsig.donde} GROUP BY t.tecnico_id`,
     cAsig,
   );
   const cActivos = new Condiciones()
@@ -158,26 +179,39 @@ async function carga(f: Filtros): Promise<Reporte> {
     .ticket(f, { tecnico: false, estado: false });
   const activos = await porTecnico(
     `SELECT t.tecnico_id, COUNT(*) AS n, COUNT(*) FILTER (WHERE t.fecha_objetivo < NOW()) AS vencidos
-       FROM tickets t ${cActivos.donde} GROUP BY t.tecnico_id`,
+       FROM tickets t JOIN sedes s ON s.id = t.sede_id ${cActivos.donde} GROUP BY t.tecnico_id`,
     cActivos,
   );
   const cMin = new Condiciones().rango("p.creado_en", f).ticket(f, { tecnico: false, estado: false });
   const minutos = await porTecnico(
     `SELECT p.tecnico_id, SUM(p.minutos) AS minutos
-       FROM ticket_troubleshooting p JOIN tickets t ON t.id = p.ticket_id
+       FROM ticket_troubleshooting p
+       JOIN tickets t ON t.id = p.ticket_id
+       JOIN sedes s ON s.id = t.sede_id
        ${cMin.donde} GROUP BY p.tecnico_id`,
     cMin,
   );
   const cCerr = new Condiciones().agregar("t.tecnico_id IS NOT NULL").rango("t.cerrado_en", f).ticket(f, { tecnico: false, estado: false });
   const cerradosPorTecnico = await porTecnico(
-    `SELECT t.tecnico_id, COUNT(*) AS n FROM tickets t ${cCerr.donde} GROUP BY t.tecnico_id`,
+    `SELECT t.tecnico_id, COUNT(*) AS n FROM tickets t JOIN sedes s ON s.id = t.sede_id ${cCerr.donde} GROUP BY t.tecnico_id`,
     cCerr,
   );
 
+  const filtrosTec: string[] = ["u.rol = 'tecnico'"];
+  const paramsTec: unknown[] = [];
+  if (f.tecnicoId) {
+    filtrosTec.push("u.id = ?");
+    paramsTec.push(f.tecnicoId);
+  }
+  if (f.regionId) {
+    filtrosTec.push("u.region_id = ?");
+    paramsTec.push(f.regionId);
+  }
+
   const tecnicos = await consultar<{ id: number; nombre: string; region: string | null }>(
     `SELECT u.id, u.nombre, r.nombre AS region FROM usuarios u LEFT JOIN regiones r ON r.id = u.region_id
-      WHERE u.rol = 'tecnico' ${f.tecnicoId ? "AND u.id = ?" : ""} ORDER BY u.nombre`,
-    f.tecnicoId ? [f.tecnicoId] : [],
+      WHERE ${filtrosTec.join(" AND ")} ORDER BY u.nombre`,
+    paramsTec,
   );
 
   const filas: Fila[] = tecnicos.map((t) => ({
@@ -374,6 +408,76 @@ async function cumplimiento(f: Filtros): Promise<Reporte> {
     resumen: cerradosTotal
       ? `Cumplimiento: ${Math.round((enTiempo / cerradosTotal) * 100)} % (${enTiempo} de ${cerradosTotal} cerrados en tiempo).`
       : "Aún no hay tickets cerrados en el periodo.",
+  };
+}
+
+export async function resumenTotal(f: Filtros): Promise<ResumenTotal> {
+  const c = new Condiciones().rango("t.creado_en", f).ticket(f);
+  const filasTotales = await consultar<{
+    total: number;
+    abiertos: number;
+    enEspera: number;
+    cerrados: number;
+    vencidos: number;
+    cancelados: number;
+  }>(
+    `SELECT COUNT(*) AS total,
+            COUNT(*) FILTER (WHERE t.estado IN (${SQL_ESTADOS_ABIERTOS})) AS abiertos,
+            COUNT(*) FILTER (WHERE t.estado = 'en_espera') AS en_espera,
+            COUNT(*) FILTER (WHERE t.estado = 'cerrado') AS cerrados,
+            COUNT(*) FILTER (WHERE t.estado IN (${SQL_ESTADOS_ABIERTOS}) AND t.fecha_objetivo < NOW()) AS vencidos,
+            COUNT(*) FILTER (WHERE t.estado = 'cancelado') AS cancelados
+       FROM tickets t
+       JOIN sedes s ON s.id = t.sede_id
+       ${c.donde}`,
+    c.params,
+  );
+
+  const cCreados = new Condiciones().rango("t.creado_en", f).ticket(f);
+  const creadosPorDia = await consultar<{ fecha: string; n: number }>(
+    `SELECT to_char(t.creado_en AT TIME ZONE '${ZONA}', 'YYYY-MM-DD') AS fecha, COUNT(*) AS n
+       FROM tickets t
+       JOIN sedes s ON s.id = t.sede_id
+       ${cCreados.donde}
+      GROUP BY 1 ORDER BY 1`,
+    cCreados.params,
+  );
+
+  const cCerrados = new Condiciones().agregar("t.estado = 'cerrado'").rango("t.cerrado_en", f).ticket(f);
+  const cerradosPorDia = await consultar<{ fecha: string; n: number }>(
+    `SELECT to_char(t.cerrado_en AT TIME ZONE '${ZONA}', 'YYYY-MM-DD') AS fecha, COUNT(*) AS n
+       FROM tickets t
+       JOIN sedes s ON s.id = t.sede_id
+       ${cCerrados.donde}
+      GROUP BY 1 ORDER BY 1`,
+    cCerrados.params,
+  );
+
+  const mapaFechas = new Map<string, { creados: number; cerrados: number }>();
+  for (const r of creadosPorDia) {
+    mapaFechas.set(r.fecha, { creados: Number(r.n), cerrados: 0 });
+  }
+  for (const r of cerradosPorDia) {
+    const actual = mapaFechas.get(r.fecha) ?? { creados: 0, cerrados: 0 };
+    actual.cerrados = Number(r.n);
+    mapaFechas.set(r.fecha, actual);
+  }
+
+  const tendencia = Array.from(mapaFechas.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([fecha, valores]) => ({ fecha: fecha.slice(5), creados: valores.creados, cerrados: valores.cerrados }));
+
+  const t = filasTotales[0];
+  return {
+    totales: {
+      total: Number(t?.total ?? 0),
+      abiertos: Number(t?.abiertos ?? 0),
+      enEspera: Number(t?.enEspera ?? 0),
+      cerrados: Number(t?.cerrados ?? 0),
+      vencidos: Number(t?.vencidos ?? 0),
+      cancelados: Number(t?.cancelados ?? 0),
+    },
+    tendencia,
   };
 }
 

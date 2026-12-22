@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AccionesTicket } from "@/components/AccionesTicket";
 import { Comentarios } from "@/components/Comentarios";
 import { Evidencias } from "@/components/Evidencias";
@@ -16,10 +16,39 @@ import { ETIQUETAS_ESTADO, ETIQUETAS_IMPACTO, fechaHora } from "@/lib/formato";
 import { RUTA_INICIO } from "@/lib/roles";
 import type { Detalle } from "@/lib/tipos";
 
+const NIVEL_PUNTOS: Record<string, { texto: string; clase: string }> = {
+  baja: { texto: "Bajo · 1 pt", clase: "border-[#98cdd0] bg-aqua-claro text-institucional-oscuro" },
+  normal: { texto: "Medio · 2 pts", clase: "border-[#b7a2d6] bg-lavanda text-ciruela" },
+  alta: { texto: "Alto · 3 pts", clase: "border-rosa bg-rosa/15 text-rosa" },
+};
+
+function estadoFechaObjetivo(
+  fechaObjetivo: string | null | undefined,
+  estado: string,
+): "vencido" | "riesgo" | null {
+  if (!fechaObjetivo) return null;
+  if (estado === "cerrado" || estado === "cancelado") return null;
+  const restanteMs = new Date(fechaObjetivo).getTime() - Date.now();
+  if (Number.isNaN(restanteMs)) return null;
+  if (restanteMs < 0) return "vencido";
+  if (restanteMs <= 4 * 3_600_000) return "riesgo";
+  return null;
+}
+
+function enlaceWhatsApp(telefono: string | null | undefined, mensaje: string): string | null {
+  if (!telefono) return null;
+  const digitos = telefono.replace(/\D/g, "");
+  if (digitos.length < 10) return null;
+  const numero = digitos.length === 10 ? `52${digitos}` : digitos;
+  return `https://wa.me/${numero}?text=${encodeURIComponent(mensaje)}`;
+}
+
 export default function PaginaTicket() {
   const { id } = useParams<{ id: string }>();
   const { usuario } = useSesion();
   const { datos, error, cargando, recargar } = useApi<Detalle>(`/tickets/${id}`);
+  const [resaltarChat, setResaltarChat] = useState(false);
+  const chatEnfocadoRef = useRef(false);
 
   const recargarRef = useRef(recargar);
   useEffect(() => {
@@ -32,8 +61,52 @@ export default function PaginaTicket() {
     return () => clearInterval(intervalo);
   }, []);
 
+  useEffect(() => {
+    if (!datos || chatEnfocadoRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("chat") !== "1") return;
+    chatEnfocadoRef.current = true;
+    const el = document.getElementById("seccion-comentarios");
+    if (!el) return;
+    setTimeout(() => {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      const campo = el.querySelector("textarea, input") as HTMLElement | null;
+      campo?.focus({ preventScroll: true });
+      setResaltarChat(true);
+      setTimeout(() => setResaltarChat(false), 2500);
+    }, 150);
+  }, [datos]);
+
   const t = datos?.ticket;
-  const esPersonal = usuario.rol === "tecnico" || usuario.rol === "manager";
+  const esManager = usuario.rol === "manager";
+  const tecnicoTelefono = (t as { tecnicoTelefono?: string | null } | undefined)?.tecnicoTelefono ?? null;
+  const esperaRespuestaReportante = Boolean(
+    (t as { esperaRespuestaReportante?: boolean } | undefined)?.esperaRespuestaReportante,
+  );
+  const nivelInfo = t ? NIVEL_PUNTOS[t.prioridad] : null;
+  const alertaFecha = t ? estadoFechaObjetivo(t.fechaObjetivo, t.estado) : null;
+
+  const waReportante =
+    t && usuario.rol !== "reportante"
+      ? enlaceWhatsApp(
+          t.reportanteTelefono,
+          `Hola ${t.reportante}, te escribo respecto al ticket ${t.folio} (${t.titulo}) del sistema de soporte.`,
+        )
+      : null;
+
+  const waTecnico =
+    t && usuario.rol === "reportante"
+      ? enlaceWhatsApp(
+          tecnicoTelefono,
+          `Hola ${t.tecnico ?? ""}, te escribo sobre mi ticket ${t.folio} (${t.titulo}) registrado en la app de soporte.`,
+        )
+      : null;
+
+  const accionesVisibles = datos
+    ? usuario.rol === "reportante"
+      ? { ...datos.acciones, reabrir: false }
+      : datos.acciones
+    : null;
 
   return (
     <>
@@ -44,24 +117,31 @@ export default function PaginaTicket() {
       {error && <div className="alerta-error mt-4">{error}</div>}
       {cargando && <p className="mt-4 text-sm text-suave">Cargando…</p>}
 
-      {datos && t && (
+      {datos && t && accionesVisibles && (
         <div className="mt-3 grid gap-6 lg:grid-cols-[19rem_1fr]">
-          <aside className="panel self-start p-5 lg:sticky lg:top-4">
+          <aside className="panel self-start p-5 lg:sticky lg:top-32">
             <div className="flex items-center justify-between gap-3">
               <span className="font-mono text-xs text-suave">{t.folio}</span>
               <InsigniaEstado estado={t.estado} />
             </div>
             <h1 className="mt-2 text-lg font-semibold tracking-tight">{t.titulo}</h1>
-            <div className="mt-1">
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
               <Prioridad valor={t.prioridad} />
+              {nivelInfo && (
+                <span className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium ${nivelInfo.clase}`}>
+                  {nivelInfo.texto}
+                </span>
+              )}
             </div>
             <dl className="mt-4 space-y-2 text-sm">
               {(
                 [
                   ["Categoría", t.subcategoria ? `${t.categoria} · ${t.subcategoria}` : t.categoria],
                   ["Ubicación", [t.sede, t.area, t.pisoZona].filter(Boolean).join(" · ")],
-                  ["Equipo", t.equipoActivo ?? "—"],
-                  ["Impacto", ETIQUETAS_IMPACTO[t.impacto]],
+                  ...(t.equipoActivo ? ([["Equipo", t.equipoActivo]] as [string, string][]) : []),
+                  ...(t.impacto && ETIQUETAS_IMPACTO[t.impacto]
+                    ? ([["Impacto", ETIQUETAS_IMPACTO[t.impacto]]] as [string, string][])
+                    : []),
                   ["Reporta", t.reportante],
                 ] as [string, string][]
               ).map(([etiqueta, valor]) => (
@@ -82,7 +162,7 @@ export default function PaginaTicket() {
                   </div>
                   <div>
                     <dt className="text-xs text-suave">Teléfono de contacto</dt>
-                    <dd>
+                    <dd className="flex flex-wrap items-center gap-2">
                       {t.reportanteTelefono ? (
                         <a href={`tel:${t.reportanteTelefono}`} className="underline underline-offset-2">
                           {t.reportanteTelefono}
@@ -90,18 +170,25 @@ export default function PaginaTicket() {
                       ) : (
                         "—"
                       )}
+                      {waReportante && (
+                        <a
+                          href={waReportante}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded border border-[#15803d] bg-[#dcfce7] px-2 py-0.5 text-xs font-medium text-[#166534] hover:bg-[#bbf7d0]"
+                        >
+                          WhatsApp
+                        </a>
+                      )}
                     </dd>
                   </div>
-                  {t.similares && t.similares.length > 0 && (
-                    <div className="mt-3 pt-3 border-t border-borde">
+                  {esManager && t.similares && t.similares.length > 0 && (
+                    <div className="mt-3 border-t border-borde pt-3">
                       <dt className="text-xs text-suave">Tickets similares (antecedentes)</dt>
                       <ul className="mt-1 space-y-1 text-sm">
                         {t.similares.map((s) => (
                           <li key={s.id}>
-                            <Link
-                              href={`/tickets/${s.id}`}
-                              className="text-xs underline underline-offset-2 hover:text-tinta"
-                            >
+                            <Link href={`/tickets/${s.id}`} className="text-xs underline underline-offset-2 hover:text-tinta">
                               {s.folio} — {s.titulo}
                             </Link>
                             <span className="ml-1 text-[11px] text-suave">{ETIQUETAS_ESTADO[s.estado] ?? s.estado}</span>
@@ -112,24 +199,56 @@ export default function PaginaTicket() {
                   )}
                 </>
               )}
-              {(
-                [
-                  ["Atiende", t.tecnico ?? "Pendiente de asignación"],
-                  ["Registrado", fechaHora(t.creadoEn)],
-                  ["Fecha objetivo", fechaHora(t.fechaObjetivo)],
-                ] as [string, string][]
-              ).map(([etiqueta, valor]) => (
-                <div key={etiqueta}>
-                  <dt className="text-xs text-suave">{etiqueta}</dt>
-                  <dd>{valor}</dd>
-                </div>
-              ))}
+              <div>
+                <dt className="text-xs text-suave">Atiende</dt>
+                <dd className="flex flex-wrap items-center gap-2">
+                  <span>{t.tecnico ?? "Pendiente de asignación"}</span>
+                  {waTecnico && (
+                    <a
+                      href={waTecnico}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded border border-[#15803d] bg-[#dcfce7] px-2 py-0.5 text-xs font-medium text-[#166534] hover:bg-[#bbf7d0]"
+                    >
+                      WhatsApp
+                    </a>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-suave">Registrado</dt>
+                <dd>{fechaHora(t.creadoEn)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-suave">Fecha objetivo</dt>
+                <dd
+                  className={
+                    alertaFecha === "vencido"
+                      ? "font-semibold text-error"
+                      : alertaFecha === "riesgo"
+                        ? "font-semibold text-rosa"
+                        : ""
+                  }
+                >
+                  {fechaHora(t.fechaObjetivo)}
+                  {alertaFecha === "vencido" && (
+                    <span className="ml-2 rounded border border-error/40 bg-error/10 px-1.5 py-0.5 text-[11px] font-medium text-error">
+                      Vencido
+                    </span>
+                  )}
+                  {alertaFecha === "riesgo" && (
+                    <span className="ml-2 rounded border border-rosa/40 bg-rosa/10 px-1.5 py-0.5 text-[11px] font-medium text-rosa">
+                      Por vencer
+                    </span>
+                  )}
+                </dd>
+              </div>
             </dl>
           </aside>
 
           <div className="min-w-0 space-y-6">
             <section className="panel p-5">
-              <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-suave">Descripción del reporte</h2>
+              <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-suave">Qué sucede y detalles</h2>
               <p className="whitespace-pre-wrap text-sm leading-relaxed">{t.descripcion}</p>
             </section>
 
@@ -137,24 +256,39 @@ export default function PaginaTicket() {
 
             {datos.tecnico && <PanelTecnico key={t.estado} detalle={datos} tecnico={datos.tecnico} recargar={recargar} />}
 
-            <AccionesTicket ticketId={t.id} acciones={datos.acciones} recargar={recargar} />
+            {usuario.rol !== "tecnico" && (
+              <AccionesTicket ticketId={t.id} acciones={accionesVisibles} recargar={recargar} />
+            )}
 
-            {usuario.rol === "reportante" && t.estado === "cerrado" && !datos.acciones.reabrir && (
+            {usuario.rol === "reportante" && t.estado === "cerrado" && (
               <section className="panel p-5 text-sm">
                 <p>
-                  Ya pasó el plazo para reabrir este reporte. Si el problema continúa, puede registrar un nuevo reporte relacionado con este.
+                  Este reporte ya está cerrado. Si el problema continúa, puede registrar un nuevo reporte relacionado con este.
                 </p>
-                <Link href={`/reportante/nuevo?relacionado=${t.id}`} className="boton mt-3">
+                <Link href={`/reportante/nuevo?relacionado=${t.id}`} className="boton mt-3 inline-block">
                   Registrar nuevo reporte relacionado
                 </Link>
               </section>
             )}
 
-            {esPersonal && <Relacionados ticketId={t.id} />}
+            {esManager && <Relacionados ticketId={t.id} />}
 
-            <Comentarios ticketId={t.id} comentarios={datos.comentarios} puedeComentar={datos.acciones.comentar} recargar={recargar} />
+            <div
+              id="seccion-comentarios"
+              className={`scroll-mt-36 rounded-lg transition-all duration-300 ${
+                resaltarChat ? "ring-2 ring-institucional" : ""
+              }`}
+            >
+              <Comentarios
+                ticketId={t.id}
+                comentarios={datos.comentarios}
+                puedeComentar={datos.acciones.comentar}
+                obligarRespuesta={usuario.rol === "reportante" && esperaRespuestaReportante}
+                recargar={recargar}
+              />
+            </div>
 
-            {datos.historial && <Historial eventos={datos.historial} />}
+            {esManager && datos.historial && <Historial eventos={datos.historial} />}
           </div>
         </div>
       )}

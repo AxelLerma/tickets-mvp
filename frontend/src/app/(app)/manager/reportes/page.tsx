@@ -1,248 +1,888 @@
 "use client";
 
-import { useState } from "react";
-import { useApi } from "@/lib/api";
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { InsigniaEstado } from "@/components/Insignias";
+import { api, useAccion, useApi } from "@/lib/api";
+import { duracion, fechaHora } from "@/lib/formato";
+import type { Catalogos } from "@/lib/tipos";
 
-const REPORTES: [string, string][] = [
-  ["cerrados", "Historial de tickets cerrados"],
-  ["carga", "Carga por técnico"],
-  ["actividades", "Actividades por categoría o sede"],
-  ["reaperturas", "Reaperturas"],
-  ["cumplimiento", "Cumplimiento de fechas objetivo"],
-];
+type Prioridad = "baja" | "normal" | "alta";
+type Capacidad = "disponible" | "balanceado" | "saturado";
+type Riesgo = "vencido" | "riesgo" | null;
 
-interface Opcion {
+interface TicketGestion {
+  id: number;
+  folio: string;
+  titulo: string;
+  estado: string;
+  prioridad: Prioridad;
+  fechaObjetivo: string;
+  tecnicoId: number | null;
+  tecnico: string | null;
+  sede: string;
+  categoria: string;
+  riesgo: Riesgo;
+  esperaInicio: string | null;
+  horasEnEspera: number;
+  esperaProlongada: boolean;
+}
+
+interface TecnicoCarga {
   id: number;
   nombre: string;
+  region: string | null;
+  activos: number;
+  enProceso: number;
+  vencidos: number;
+  porVencer: number;
+  minutosSemana: number;
+  cierresSemana: number;
+  prioridadMaxima: Prioridad | null;
+  puntos: number;
+  capacidad: Capacidad;
 }
 
-interface Reporte {
-  titulo: string;
-  descripcion: string;
-  columnas: { clave: string; titulo: string }[];
-  filas: Record<string, string | number>[];
-  total: number;
-  resumen: string | null;
-  filtros: string;
-  generado: string;
+interface Periodos {
+  nombre: string;
+  hoy: number;
+  semana: number;
+  mes: number;
 }
 
-const ESTADOS: [string, string][] = [
-  ["nuevo", "Nuevo"],
-  ["asignado", "Asignado"],
-  ["en_proceso", "En proceso"],
-  ["cerrado", "Cerrado"],
-  ["reabierto", "Reabierto"],
-  ["cancelado", "Cancelado"],
-];
+interface Panel {
+  totales: {
+    abiertos: number;
+    sinAsignar: number;
+    enRiesgo: number;
+    vencidos: number;
+    reabiertos: number;
+    enEsperaProlongada: number;
+  };
+  tiempos: {
+    primeraAtencionMin: number | null;
+    cierreMin: number | null;
+  };
+  tickets: TicketGestion[];
+  tecnicos: TecnicoCarga[];
+  cierres: { porTecnico: Periodos[]; porCategoria: Periodos[] };
+  reabiertos: { id: number; folio: string; titulo: string; reabiertoEn: string; categoria: string; tecnico: string | null }[];
+  repetidos: {
+    categoriaSede: { categoria: string; sede: string; total: number }[];
+    equipos: { equipo: string; total: number }[];
+  };
+}
 
-export default function Reportes() {
-  const [tipo, setTipo] = useState("cerrados");
-  const [desde, setDesde] = useState("");
-  const [hasta, setHasta] = useState("");
-  const [sedeId, setSedeId] = useState("");
-  const [categoriaId, setCategoriaId] = useState("");
+const ETIQUETA_CAPACIDAD: Record<Capacidad, string> = {
+  disponible: "Disponible",
+  balanceado: "Balanceado",
+  saturado: "Sobrecargado",
+};
+
+const ESTILO_CAPACIDAD: Record<Capacidad, string> = {
+  disponible: "border-[#98cdd0] bg-aqua-claro text-institucional-oscuro",
+  balanceado: "border-[#b7a2d6] bg-lavanda text-ciruela",
+  saturado: "border-rosa bg-rosa text-white",
+};
+
+const COLOR_CAPACIDAD: Record<Capacidad, string> = {
+  disponible: "#0f766e",
+  balanceado: "#6b3a9a",
+  saturado: "#c2185b",
+};
+
+const ETIQUETA_PRIORIDAD: Record<Prioridad, string> = {
+  baja: "Bajo (1 pt)",
+  normal: "Medio (2 pts)",
+  alta: "Alto (3 pts)",
+};
+
+function Indicador({ valor, texto, alerta, href }: { valor: number | string; texto: string; alerta?: boolean; href?: string }) {
+  const esNumero = typeof valor === "number";
+  const contenido = (
+    <div className={`panel p-4 ${href ? "transition-colors hover:border-institucional" : ""}`}>
+      <p className={`text-3xl font-semibold ${alerta && esNumero && valor > 0 ? "text-error" : "text-ciruela"}`}>{valor}</p>
+      <p className="text-sm text-suave">{texto}</p>
+    </div>
+  );
+  return href ? <Link href={href} className="block">{contenido}</Link> : contenido;
+}
+
+function InsigniaCapacidad({ valor }: { valor: Capacidad }) {
+  return (
+    <span className={`inline-block rounded-full border px-2.5 py-0.5 text-xs font-medium ${ESTILO_CAPACIDAD[valor]}`}>
+      {ETIQUETA_CAPACIDAD[valor]}
+    </span>
+  );
+}
+
+function InsigniaRiesgo({ valor }: { valor: Riesgo }) {
+  if (!valor) return null;
+  return valor === "vencido" ? (
+    <span className="mt-0.5 inline-block rounded border border-error/40 bg-error/10 px-1.5 py-0.5 text-[11px] font-semibold text-error">
+      Vencido
+    </span>
+  ) : (
+    <span className="mt-0.5 inline-block rounded border border-rosa/40 bg-rosa/10 px-1.5 py-0.5 text-[11px] font-semibold text-rosa">
+      En riesgo
+    </span>
+  );
+}
+
+function TablaPeriodos({ titulo, filas }: { titulo: string; filas: Periodos[] }) {
+  return (
+    <div className="panel overflow-x-auto">
+      <table className="w-full text-left text-sm">
+        <thead className="border-b-2 border-borde text-suave">
+          <tr>
+            <th className="px-4 py-2 font-medium">{titulo}</th>
+            <th className="px-4 py-2 text-right font-medium">Hoy</th>
+            <th className="px-4 py-2 text-right font-medium">Semana</th>
+            <th className="px-4 py-2 text-right font-medium">Mes</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-borde">
+          {filas.length === 0 && (
+            <tr>
+              <td colSpan={4} className="px-4 py-4 text-center text-suave">
+                Sin cierres en el mes.
+              </td>
+            </tr>
+          )}
+          {filas.map((f) => (
+            <tr key={f.nombre}>
+              <td className="px-4 py-2">{f.nombre}</td>
+              <td className="px-4 py-2 text-right">{f.hoy}</td>
+              <td className="px-4 py-2 text-right">{f.semana}</td>
+              <td className="px-4 py-2 text-right">{f.mes}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export default function PanelOperativo() {
+  const [dias, setDias] = useState(30);
+  const { datos, error, cargando, recargar } = useApi<Panel>(`/manager/dashboard?dias=${dias}`);
+  const { datos: catalogos } = useApi<Catalogos>("/catalogos");
+  const { error: errorAccion, ocupado, ejecutar } = useAccion(recargar);
+  const [filtroRegion, setFiltroRegion] = useState("");
+  const [filtroCategoria, setFiltroCategoria] = useState("");
+  const [seleccion, setSeleccion] = useState<number[]>([]);
   const [tecnicoId, setTecnicoId] = useState("");
-  const [estado, setEstado] = useState("");
-  const [prioridad, setPrioridad] = useState("");
-  const [agrupar, setAgrupar] = useState("categoria");
-  const { datos: opciones } = useApi<{ sedes: Opcion[]; categorias: Opcion[]; tecnicos: Opcion[] }>("/reportes/opciones");
+  const [comentario, setComentario] = useState("");
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [modalAccion, setModalAccion] = useState<{
+    tipo: "espera" | "cancelar" | "reasignar";
+    ticket: TicketGestion;
+  } | null>(null);
+  const [motivoId, setMotivoId] = useState("");
+  const [detalleAccion, setDetalleAccion] = useState("");
+  const [tecnicoModalId, setTecnicoModalId] = useState("");
 
-  const usaEstado = tipo !== "carga";
+  const recargarRef = useRef(recargar);
+  useEffect(() => {
+    recargarRef.current = recargar;
+  });
+  useEffect(() => {
+    const intervalo = setInterval(() => {
+      if (document.visibilityState === "visible") recargarRef.current();
+    }, 30000);
+    return () => clearInterval(intervalo);
+  }, []);
 
-  function construir(): string {
-    const p = new URLSearchParams();
-    if (desde) p.set("desde", desde);
-    if (hasta) p.set("hasta", hasta);
-    if (sedeId) p.set("sedeId", sedeId);
-    if (categoriaId) p.set("categoriaId", categoriaId);
-    if (tecnicoId) p.set("tecnicoId", tecnicoId);
-    if (usaEstado && estado) p.set("estado", estado);
-    if (prioridad) p.set("prioridad", prioridad);
-    if (tipo === "actividades") p.set("agrupar", agrupar);
-    return p.toString();
+  const regionesDisponibles = useMemo(() => {
+    if (!datos) return [];
+    const set = new Set<string>();
+    for (const t of datos.tecnicos) {
+      if (t.region) set.add(t.region);
+    }
+    return Array.from(set).sort();
+  }, [datos]);
+
+  const categoriasDisponibles = useMemo(() => {
+    if (!datos) return [];
+    const set = new Set<string>();
+    for (const t of datos.tickets) {
+      if (t.categoria) set.add(t.categoria);
+    }
+    return Array.from(set).sort();
+  }, [datos]);
+
+  const tecnicosFiltrados = useMemo(() => {
+    if (!datos) return [];
+    return datos.tecnicos.filter((t) => !filtroRegion || t.region === filtroRegion);
+  }, [datos, filtroRegion]);
+
+  const visibles = useMemo(() => {
+    if (!datos) return [];
+    return datos.tickets.filter((t) => !filtroCategoria || t.categoria === filtroCategoria);
+  }, [datos, filtroCategoria]);
+
+  const idsVisibles = new Set(visibles.map((t) => t.id));
+  const elegidos = seleccion.filter((id) => idsVisibles.has(id));
+  const todosElegidos = visibles.length > 0 && elegidos.length === visibles.length;
+
+  const graficaCarga = useMemo(
+    () =>
+      tecnicosFiltrados.map((t) => ({
+        nombre: t.nombre.split(" ")[0],
+        completo: t.nombre,
+        activos: t.activos,
+        puntos: t.puntos,
+        capacidad: t.capacidad,
+      })),
+    [tecnicosFiltrados],
+  );
+
+  function alternar(id: number) {
+    setSeleccion((actual) => (actual.includes(id) ? actual.filter((x) => x !== id) : [...actual, id]));
   }
 
-  const qs = construir();
+  function elegirMenosCargado() {
+    if (tecnicosFiltrados.length === 0) return;
+    const ordenado = [...tecnicosFiltrados].sort((a, b) => a.puntos - b.puntos || a.activos - b.activos || a.vencidos - b.vencidos);
+    setTecnicoId(String(ordenado[0].id));
+  }
 
-  const { datos, error, cargando } = useApi<Reporte>(`/reportes/${tipo}?${qs}`);
+  function reasignar() {
+    setAviso(null);
+    ejecutar(async () => {
+      const r = await api<{ reasignados: number }>("/manager/reasignar", {
+        method: "POST",
+        body: JSON.stringify({ ticketIds: elegidos, tecnicoId: Number(tecnicoId), comentario }),
+      });
+      setAviso(`${r.reasignados} ticket(s) asignado(s) correctamente.`);
+      setSeleccion([]);
+      setComentario("");
+    });
+  }
 
-  const base = `/api/reportes/${tipo}/exportar?${qs}${qs ? "&" : ""}formato=`;
+  function cambiarPrioridad(t: TicketGestion, prioridad: string) {
+    setAviso(null);
+    ejecutar(async () => {
+      await api(`/manager/tickets/${t.id}/prioridad`, { method: "PATCH", body: JSON.stringify({ prioridad }) });
+      setAviso(`Nivel de ${t.folio} actualizado a ${ETIQUETA_PRIORIDAD[prioridad as Prioridad]}.`);
+    });
+  }
+
+  function cambiarModalidadTicket(t: TicketGestion, modalidad: "remoto" | "presencial") {
+    setAviso(null);
+    ejecutar(async () => {
+      await api(`/manager/tickets/${t.id}/modalidad`, {
+        method: "PATCH",
+        body: JSON.stringify({ modalidad }),
+      });
+      setAviso(
+        `Modalidad de ${t.folio} marcada como ${modalidad === "presencial" ? "Presencial (Alto · 3 pts)" : "En línea (Bajo · 1 pt)"}.`,
+      );
+    });
+  }
+
+  function reanudarTicket(t: TicketGestion) {
+    setAviso(null);
+    ejecutar(async () => {
+      await api(`/tickets/${t.id}/espera/terminar`, { method: "POST" });
+      setAviso(`Ticket ${t.folio} reanudado.`);
+    });
+  }
+
+  function confirmarModalAccion() {
+    if (!modalAccion) return;
+    const { tipo, ticket } = modalAccion;
+
+    if (tipo === "reasignar") {
+      if (!tecnicoModalId) return;
+      setAviso(null);
+      ejecutar(async () => {
+        await api("/manager/reasignar", {
+          method: "POST",
+          body: JSON.stringify({
+            ticketIds: [ticket.id],
+            tecnicoId: Number(tecnicoModalId),
+            comentario: detalleAccion,
+          }),
+        });
+        setAviso(`Ticket ${ticket.folio} reasignado correctamente.`);
+        setModalAccion(null);
+        setTecnicoModalId("");
+        setDetalleAccion("");
+      });
+      return;
+    }
+
+    if (!motivoId) return;
+    setAviso(null);
+    ejecutar(async () => {
+      if (tipo === "espera") {
+        await api(`/tickets/${ticket.id}/espera`, {
+          method: "POST",
+          body: JSON.stringify({ motivoId: Number(motivoId), detalle: detalleAccion }),
+        });
+        setAviso(`Ticket ${ticket.folio} puesto en espera.`);
+      } else {
+        await api(`/tickets/${ticket.id}/cancelar`, {
+          method: "POST",
+          body: JSON.stringify({ motivoId: Number(motivoId), detalle: detalleAccion }),
+        });
+        setAviso(`Ticket ${ticket.folio} cancelado.`);
+      }
+      setModalAccion(null);
+      setMotivoId("");
+      setDetalleAccion("");
+    });
+  }
 
   return (
     <>
-      <h1 className="titulo-pagina">Reportes de antecedente</h1>
-
-      <div className="panel mb-6 grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="sm:col-span-2 lg:col-span-4">
-          <label htmlFor="tipo" className="etiqueta">
-            Reporte
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-semibold tracking-tight text-ciruela">Panel operativo</h1>
+        <div className="flex items-center gap-2">
+          <label htmlFor="dias" className="text-sm text-suave">
+            Periodo
           </label>
-          <select id="tipo" value={tipo} onChange={(e) => setTipo(e.target.value)} className="entrada">
-            {REPORTES.map(([valor, nombre]) => (
-              <option key={valor} value={valor}>
-                {nombre}
-              </option>
-            ))}
+          <select id="dias" value={dias} onChange={(e) => setDias(Number(e.target.value))} className="entrada w-auto py-2">
+            <option value={7}>7 días</option>
+            <option value={30}>30 días</option>
+            <option value={90}>90 días</option>
           </select>
-        </div>
-        <div>
-          <label htmlFor="desde" className="etiqueta">
-            Desde
-          </label>
-          <input id="desde" type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className="entrada" />
-        </div>
-        <div>
-          <label htmlFor="hasta" className="etiqueta">
-            Hasta
-          </label>
-          <input id="hasta" type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className="entrada" />
-        </div>
-        <div>
-          <label htmlFor="sede" className="etiqueta">
-            Sede
-          </label>
-          <select id="sede" value={sedeId} onChange={(e) => setSedeId(e.target.value)} className="entrada">
-            <option value="">Todas</option>
-            {opciones?.sedes.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label htmlFor="categoria" className="etiqueta">
-            Categoría
-          </label>
-          <select id="categoria" value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)} className="entrada">
-            <option value="">Todas</option>
-            {opciones?.categorias.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.nombre}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label htmlFor="tecnico" className="etiqueta">
-            Técnico
-          </label>
-          <select id="tecnico" value={tecnicoId} onChange={(e) => setTecnicoId(e.target.value)} className="entrada">
-            <option value="">Todos</option>
-            {opciones?.tecnicos.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.nombre}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label htmlFor="prioridad" className="etiqueta">
-            Prioridad
-          </label>
-          <select id="prioridad" value={prioridad} onChange={(e) => setPrioridad(e.target.value)} className="entrada">
-            <option value="">Todas</option>
-            <option value="alta">Alta</option>
-            <option value="normal">Normal</option>
-            <option value="baja">Baja</option>
-          </select>
-        </div>
-        {usaEstado && (
-          <div>
-            <label htmlFor="estado" className="etiqueta">
-              Estado
-            </label>
-            <select id="estado" value={estado} onChange={(e) => setEstado(e.target.value)} className="entrada">
-              <option value="">Todos</option>
-              {ESTADOS.map(([valor, nombre]) => (
-                <option key={valor} value={valor}>
-                  {nombre}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        {tipo === "actividades" && (
-          <div>
-            <label htmlFor="agrupar" className="etiqueta">
-              Agrupar por
-            </label>
-            <select id="agrupar" value={agrupar} onChange={(e) => setAgrupar(e.target.value)} className="entrada">
-              <option value="categoria">Categoría</option>
-              <option value="sede">Sede</option>
-            </select>
-          </div>
-        )}
-        <div className="flex flex-wrap items-end gap-3 sm:col-span-2 lg:col-span-4">
-          <span className="text-xs text-suave">Si deja las fechas vacías se usan los últimos 30 días.</span>
         </div>
       </div>
 
       {error && <div className="alerta-error mb-4">{error}</div>}
+      {errorAccion && <div className="alerta-error mb-4">{errorAccion}</div>}
+      {aviso && <div className="mb-4 border border-institucional/40 bg-aqua-claro px-4 py-3 text-sm text-institucional-oscuro">{aviso}</div>}
       {cargando && <p className="text-sm text-suave">Cargando…</p>}
 
       {datos && (
-        <section>
-          <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold text-ciruela">{datos.titulo}</h2>
-              <p className="text-sm text-suave">{datos.descripcion}</p>
-              <p className="mt-1 text-xs text-suave">
-                {datos.filtros} · Generado: {datos.generado}
-              </p>
-              {datos.resumen && <p className="mt-1 text-sm font-medium">{datos.resumen}</p>}
-            </div>
-            <div className="flex gap-3">
-              <a href={`${base}csv`} className="boton-secundario">
-                Exportar CSV
-              </a>
-              <a href={`${base}pdf`} className="boton">
-                Exportar PDF
-              </a>
-            </div>
-          </div>
+        <div className="space-y-8">
+          <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <Indicador valor={datos.totales.abiertos} texto="Abiertos" href="/manager/tickets?estado=abiertos" />
+            <Indicador valor={datos.totales.sinAsignar} texto="Sin asignar" alerta href="/manager/tickets?estado=nuevo" />
+            <Indicador valor={datos.totales.enRiesgo} texto="En riesgo" alerta href="/manager/tickets?estado=abiertos&riesgo=riesgo" />
+            <Indicador valor={datos.totales.vencidos} texto="Vencidos" alerta href="/manager/tickets?estado=abiertos&riesgo=vencido" />
+            <Indicador valor={datos.totales.reabiertos} texto={`Reabiertos (${dias} días)`} href="/manager/tickets?estado=reabierto" />
+            <Indicador
+              valor={datos.repetidos.categoriaSede.length + datos.repetidos.equipos.length}
+              texto={`Reincidencias (${dias} días)`}
+              href="/manager/reincidencias"
+            />
+          </section>
 
-          <div className="panel overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-institucional text-white border-b-2 border-borde">
-                <tr>
-                  {datos.columnas.map((c) => (
-                    <th key={c.clave} className="whitespace-nowrap px-4 py-2.5 text-white font-semibold">
-                      {c.titulo}
-                    </th>
+          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="panel p-4">
+              <p className="text-2xl font-semibold text-ciruela">
+                {datos.tiempos.primeraAtencionMin !== null ? duracion(datos.tiempos.primeraAtencionMin) : "—"}
+              </p>
+              <p className="text-xs text-suave">Tiempo promedio de asignación ({dias} días)</p>
+            </div>
+            <div className="panel p-4">
+              <p className="text-2xl font-semibold text-ciruela">
+                {datos.tiempos.cierreMin !== null ? duracion(datos.tiempos.cierreMin) : "—"}
+              </p>
+              <p className="text-xs text-suave">Tiempo promedio de cierre ({dias} días)</p>
+            </div>
+            <Link
+              href="/manager/tickets?estado=en_espera"
+              className={`panel block p-4 transition-colors hover:border-amber-400 ${
+                datos.totales.enEsperaProlongada > 0 ? "border-amber-400 bg-amber-400/10" : ""
+              }`}
+            >
+              <p className={`text-2xl font-semibold ${datos.totales.enEsperaProlongada > 0 ? "text-amber-600 dark:text-amber-400" : "text-ciruela"}`}>
+                {datos.totales.enEsperaProlongada}
+              </p>
+              <p className="text-xs text-suave">Detenidos en espera (+24 h)</p>
+            </Link>
+          </section>
+
+          <section className="grid gap-4 lg:grid-cols-2">
+            <div className="panel p-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold uppercase tracking-wide text-suave">Carga activa por técnico (tickets)</h2>
+                <select
+                  aria-label="Filtrar técnicos por zona"
+                  value={filtroRegion}
+                  onChange={(e) => setFiltroRegion(e.target.value)}
+                  className="entrada w-auto py-1 text-xs"
+                >
+                  <option value="">Todas las zonas</option>
+                  {regionesDisponibles.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
                   ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-borde text-tinta">
-                {datos.filas.length === 0 && (
-                  <tr>
-                    <td colSpan={datos.columnas.length} className="px-4 py-6 text-center text-suave">
-                      No hay registros con los filtros seleccionados.
-                    </td>
-                  </tr>
+                </select>
+              </div>
+              <div className="h-64 w-full">
+                {graficaCarga.length === 0 ? (
+                  <p className="py-20 text-center text-sm text-suave">Sin técnicos para mostrar.</p>
+                ) : (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={graficaCarga} margin={{ top: 8, right: 12, left: -16, bottom: 8 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2d8ee" />
+                      <XAxis dataKey="nombre" tick={{ fontSize: 12 }} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
+                      <Tooltip
+                        formatter={(value) => [value, "Tickets activos"]}
+                        labelFormatter={(_label, payload) => payload?.[0]?.payload?.completo ?? ""}
+                      />
+                      <Bar dataKey="activos" radius={[4, 4, 0, 0]}>
+                        {graficaCarga.map((entry, idx) => (
+                          <Cell key={`cell-tickets-${idx}`} fill={COLOR_CAPACIDAD[entry.capacidad]} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
                 )}
-                {datos.filas.map((fila, i) => (
-                  <tr key={i} className="hover:bg-fondo">
-                    {datos.columnas.map((c) => (
-                      <td
-                        key={c.clave}
-                        className={`px-4 py-2 align-top ${["resumen", "ubicacion", "titulo", "motivo", "folios"].includes(c.clave) ? "whitespace-normal break-words" : "whitespace-nowrap"}`}
-                      >
-                        {fila[c.clave]}
-                      </td>
+              </div>
+            </div>
+
+            <div className="panel p-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold uppercase tracking-wide text-suave">Puntos de trabajo por técnico</h2>
+                <span className="text-xs text-suave">Bajo 1 · Medio 2 · Alto 3 · Sobrecargado ≥ 8 pts</span>
+              </div>
+              <div className="h-64 w-full">
+                {graficaCarga.length === 0 ? (
+                  <p className="py-20 text-center text-sm text-suave">Sin técnicos para mostrar.</p>
+                ) : (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={graficaCarga} margin={{ top: 8, right: 12, left: -16, bottom: 8 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2d8ee" />
+                      <XAxis dataKey="nombre" tick={{ fontSize: 12 }} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 12 }} domain={[0, (max: number) => Math.max(10, max + 1)]} />
+                      <Tooltip
+                        formatter={(value) => [`${value} pts`, "Carga"]}
+                        labelFormatter={(_label, payload) => payload?.[0]?.payload?.completo ?? ""}
+                      />
+                      <Bar dataKey="puntos" radius={[4, 4, 0, 0]}>
+                        {graficaCarga.map((entry, idx) => (
+                          <Cell key={`cell-pts-${idx}`} fill={entry.puntos >= 8 ? "#c2185b" : entry.puntos >= 4 ? "#6b3a9a" : "#0f766e"} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold uppercase tracking-wide text-suave">Tickets abiertos</h2>
+                <span className="rounded-full bg-lavanda px-2 py-0.5 text-xs font-semibold text-ciruela">
+                  {visibles.length}
+                </span>
+              </div>
+              {categoriasDisponibles.length > 1 && (
+                <select
+                  aria-label="Filtrar por categoría"
+                  value={filtroCategoria}
+                  onChange={(e) => setFiltroCategoria(e.target.value)}
+                  className="entrada w-auto py-1.5 text-sm"
+                >
+                  <option value="">Todas las categorías</option>
+                  {categoriasDisponibles.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {elegidos.length > 0 && (
+              <div className="panel mb-3 grid gap-3 p-4 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end">
+                <div>
+                  <label htmlFor="tecnico" className="etiqueta">
+                    Asignar en bloque a ({elegidos.length})
+                  </label>
+                  <select id="tecnico" value={tecnicoId} onChange={(e) => setTecnicoId(e.target.value)} className="entrada">
+                    <option value="">Seleccione un técnico…</option>
+                    {tecnicosFiltrados.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.nombre} · {t.region ?? "Sin región"} · {ETIQUETA_CAPACIDAD[t.capacidad]} ({t.puntos} pts)
+                      </option>
                     ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="motivo" className="etiqueta">
+                    Comentario <span className="font-normal text-suave">(opcional)</span>
+                  </label>
+                  <input id="motivo" value={comentario} onChange={(e) => setComentario(e.target.value)} maxLength={500} className="entrada" />
+                </div>
+                <button type="button" onClick={elegirMenosCargado} className="boton-secundario">
+                  Sugerir menos cargado
+                </button>
+                <button disabled={ocupado || !tecnicoId} onClick={reasignar} className="boton">
+                  Asignar seleccionados ({elegidos.length})
+                </button>
+              </div>
+            )}
+
+            <div className="panel overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b-2 border-borde text-suave">
+                  <tr>
+                    <th className="w-8 px-2.5 py-2">
+                      <input
+                        type="checkbox"
+                        aria-label="Seleccionar todos"
+                        checked={todosElegidos}
+                        onChange={() => setSeleccion(todosElegidos ? [] : visibles.map((t) => t.id))}
+                        className="accent-institucional"
+                      />
+                    </th>
+                    <th className="px-2.5 py-2 font-medium">Folio</th>
+                    <th className="px-2.5 py-2 font-medium">Problema y sede</th>
+                    <th className="px-2.5 py-2 font-medium">Nivel y modalidad</th>
+                    <th className="px-2.5 py-2 font-medium">Estado</th>
+                    <th className="px-2.5 py-2 font-medium">Técnico</th>
+                    <th className="px-2.5 py-2 font-medium">Vence / Riesgo</th>
+                    <th className="px-2.5 py-2 font-medium">Acciones</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {datos.total > datos.filas.length && (
+                </thead>
+                <tbody className="divide-y divide-borde">
+                  {visibles.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-6 text-center text-suave">
+                        No hay tickets abiertos.
+                      </td>
+                    </tr>
+                  )}
+                  {visibles.map((t) => (
+                    <tr
+                      key={t.id}
+                      className={
+                        elegidos.includes(t.id)
+                          ? "bg-lavanda"
+                          : t.esperaProlongada
+                            ? "border-l-4 border-l-amber-400 bg-amber-400/5 hover:bg-amber-400/10"
+                            : "hover:bg-fondo"
+                      }
+                    >
+                      <td className="px-2.5 py-2.5 align-top">
+                        <input
+                          type="checkbox"
+                          aria-label={`Seleccionar ${t.folio}`}
+                          checked={elegidos.includes(t.id)}
+                          onChange={() => alternar(t.id)}
+                          className="accent-institucional"
+                        />
+                      </td>
+                      <td className="whitespace-nowrap px-2.5 py-2.5 align-top font-mono text-xs">
+                        <Link href={`/tickets/${t.id}`} className="underline underline-offset-2">
+                          {t.folio}
+                        </Link>
+                      </td>
+                      <td className="min-w-[10rem] px-2.5 py-2.5 align-top">
+                        <p className="font-medium leading-tight">{t.titulo}</p>
+                        <p className="mt-0.5 text-xs text-suave">{t.sede}</p>
+                      </td>
+                      <td className="px-2.5 py-2.5 align-top">
+                        <select
+                          aria-label={`Nivel de ${t.folio}`}
+                          value={t.prioridad}
+                          disabled={ocupado}
+                          onChange={(e) => cambiarPrioridad(t, e.target.value)}
+                          className="entrada w-28 py-1 text-xs"
+                        >
+                          {(Object.keys(ETIQUETA_PRIORIDAD) as Prioridad[]).map((p) => (
+                            <option key={p} value={p}>
+                              {ETIQUETA_PRIORIDAD[p]}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="mt-1 flex gap-1">
+                          <button
+                            type="button"
+                            disabled={ocupado}
+                            onClick={() => cambiarModalidadTicket(t, "remoto")}
+                            className="cursor-pointer rounded border border-borde bg-white px-1.5 py-0.5 text-[10px] hover:bg-aqua-claro"
+                            title="En línea (Bajo · 1 pt)"
+                          >
+                            En línea
+                          </button>
+                          <button
+                            type="button"
+                            disabled={ocupado}
+                            onClick={() => cambiarModalidadTicket(t, "presencial")}
+                            className="cursor-pointer rounded border border-borde bg-white px-1.5 py-0.5 text-[10px] hover:bg-lavanda"
+                            title="Presencial (Alto · 3 pts)"
+                          >
+                            Presencial
+                          </button>
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-2.5 py-2.5 align-top">
+                        <div className="flex flex-col items-start gap-1">
+                          <InsigniaEstado estado={t.estado} />
+                          {t.esperaProlongada && (
+                            <span className="rounded border border-amber-400/60 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                              Detenido {t.horasEnEspera} h
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-2.5 py-2.5 align-top">{t.tecnico ?? "—"}</td>
+                      <td className="whitespace-nowrap px-2.5 py-2.5 align-top text-xs">
+                        <p className={t.riesgo === "vencido" ? "font-medium text-error" : ""}>
+                          {fechaHora(t.fechaObjetivo)}
+                        </p>
+                        <InsigniaRiesgo valor={t.riesgo} />
+                      </td>
+                      <td className="px-2.5 py-2.5 align-top">
+                        <div className="flex min-w-[7rem] flex-col gap-1">
+                          <button
+                            type="button"
+                            disabled={ocupado}
+                            onClick={() => {
+                              setTecnicoModalId("");
+                              setDetalleAccion("");
+                              setModalAccion({ tipo: "reasignar", ticket: t });
+                            }}
+                            className="cursor-pointer rounded border border-institucional bg-white px-2 py-1 text-center text-xs font-medium text-institucional hover:bg-aqua-claro"
+                          >
+                            Reasignar
+                          </button>
+                          {t.estado === "en_espera" ? (
+                            <button
+                              type="button"
+                              disabled={ocupado}
+                              onClick={() => reanudarTicket(t)}
+                              className="cursor-pointer rounded border border-[#0f766e] bg-[#ccfbf1] px-2 py-1 text-center text-xs font-medium text-[#115e59] hover:bg-[#99f6e4]"
+                            >
+                              Reanudar
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={ocupado}
+                              onClick={() => {
+                                setMotivoId("");
+                                setDetalleAccion("");
+                                setModalAccion({ tipo: "espera", ticket: t });
+                              }}
+                              className="cursor-pointer rounded border border-[#d97706] bg-[#fef3c7] px-2 py-1 text-center text-xs font-medium text-[#92400e] hover:bg-[#fde68a]"
+                            >
+                              En espera
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={ocupado}
+                            onClick={() => {
+                              setMotivoId("");
+                              setDetalleAccion("");
+                              setModalAccion({ tipo: "cancelar", ticket: t });
+                            }}
+                            className="cursor-pointer rounded border border-error bg-white px-2 py-1 text-center text-xs font-medium text-error hover:bg-error hover:text-white"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section>
+            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-suave">Carga por técnico</h2>
+            <div className="panel overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b-2 border-borde text-suave">
+                  <tr>
+                    <th className="px-4 py-2 font-medium">Técnico</th>
+                    <th className="px-4 py-2 font-medium">Región</th>
+                    <th className="px-4 py-2 font-medium">Capacidad</th>
+                    <th className="px-4 py-2 text-right font-medium">Puntos</th>
+                    <th className="px-4 py-2 text-right font-medium">Activos</th>
+                    <th className="px-4 py-2 text-right font-medium">En proceso</th>
+                    <th className="px-4 py-2 text-right font-medium">Vencidos / por vencer</th>
+                    <th className="px-4 py-2 text-right font-medium">Horas (semana)</th>
+                    <th className="px-4 py-2 text-right font-medium">Cierres (semana)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-borde">
+                  {tecnicosFiltrados.map((t) => (
+                    <tr key={t.id}>
+                      <td className="whitespace-nowrap px-4 py-2">{t.nombre}</td>
+                      <td className="px-4 py-2">{t.region ?? "—"}</td>
+                      <td className="px-4 py-2">
+                        <InsigniaCapacidad valor={t.capacidad} />
+                      </td>
+                      <td className={`px-4 py-2 text-right font-semibold ${t.puntos >= 8 ? "text-rosa" : ""}`}>{t.puntos}</td>
+                      <td className="px-4 py-2 text-right">{t.activos}</td>
+                      <td className="px-4 py-2 text-right">{t.enProceso}</td>
+                      <td className="px-4 py-2 text-right">
+                        <span className={t.vencidos > 0 ? "font-semibold text-error" : ""}>{t.vencidos}</span> / {t.porVencer}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2 text-right">{duracion(t.minutosSemana)}</td>
+                      <td className="px-4 py-2 text-right">{t.cierresSemana}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <p className="mt-2 text-xs text-suave">
-              Se muestran {datos.filas.length} de {datos.total} registros. La exportación incluye todos.
+              La carga en puntos suma los tickets abiertos por nivel: Bajo = 1 pt, Medio = 2 pts, Alto = 3 pts. De 8 a 10 o más puntos se marca como Sobrecargado.
             </p>
-          )}
-        </section>
+          </section>
+
+          <section>
+            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-suave">Cierres del periodo</h2>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <TablaPeriodos titulo="Por técnico" filas={datos.cierres.porTecnico} />
+              <TablaPeriodos titulo="Por categoría" filas={datos.cierres.porCategoria} />
+            </div>
+          </section>
+
+          <section>
+            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-suave">Reabiertos ({dias} días)</h2>
+            <div className="panel">
+              {datos.reabiertos.length === 0 && <p className="px-4 py-4 text-sm text-suave">Sin reaperturas en el periodo.</p>}
+              <ul className="divide-y divide-borde text-sm">
+                {datos.reabiertos.map((r) => (
+                  <li key={r.id} className="px-4 py-3">
+                    <Link href={`/tickets/${r.id}`} className="font-mono text-xs underline underline-offset-2">
+                      {r.folio}
+                    </Link>{" "}
+                    {r.titulo}
+                    <p className="text-xs text-suave">
+                      {r.categoria} · {r.tecnico ?? "Sin técnico"} · {fechaHora(r.reabiertoEn)}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {modalAccion && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setModalAccion(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="panel w-full max-w-md space-y-4 bg-white p-6" onClick={(e) => e.stopPropagation()}>
+            <h2 className="text-base font-semibold text-ciruela">
+              {modalAccion.tipo === "reasignar"
+                ? `Reasignar ticket: ${modalAccion.ticket.folio}`
+                : modalAccion.tipo === "espera"
+                  ? `Poner en espera: ${modalAccion.ticket.folio}`
+                  : `Cancelar ticket: ${modalAccion.ticket.folio}`}
+            </h2>
+            <p className="text-sm text-suave">
+              {modalAccion.ticket.titulo} · {modalAccion.ticket.sede}
+            </p>
+
+            {modalAccion.tipo === "reasignar" ? (
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label htmlFor="modal-tecnico" className="etiqueta mb-0">
+                    Nuevo técnico
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (tecnicosFiltrados.length === 0) return;
+                      const ordenado = [...tecnicosFiltrados].sort(
+                        (a, b) => a.puntos - b.puntos || a.activos - b.activos || a.vencidos - b.vencidos,
+                      );
+                      setTecnicoModalId(String(ordenado[0].id));
+                    }}
+                    className="cursor-pointer text-xs font-medium text-institucional underline underline-offset-2"
+                  >
+                    Sugerir menos cargado
+                  </button>
+                </div>
+                <select
+                  id="modal-tecnico"
+                  value={tecnicoModalId}
+                  onChange={(e) => setTecnicoModalId(e.target.value)}
+                  className="entrada"
+                >
+                  <option value="">Seleccione un técnico…</option>
+                  {tecnicosFiltrados.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nombre} · {t.region ?? "Sin región"} · {ETIQUETA_CAPACIDAD[t.capacidad]} ({t.puntos} pts)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label htmlFor="modal-motivo" className="etiqueta">
+                  {modalAccion.tipo === "espera" ? "Motivo de la espera" : "Motivo de la cancelación"}
+                </label>
+                <select
+                  id="modal-motivo"
+                  value={motivoId}
+                  onChange={(e) => setMotivoId(e.target.value)}
+                  className="entrada"
+                >
+                  <option value="">Seleccione un motivo…</option>
+                  {(modalAccion.tipo === "espera"
+                    ? catalogos?.motivos.espera
+                    : catalogos?.motivos.cancelacion
+                  )?.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="modal-detalle" className="etiqueta">
+                {modalAccion.tipo === "reasignar" ? "Comentario" : "Detalle"}{" "}
+                <span className="font-normal text-suave">(opcional)</span>
+              </label>
+              <textarea
+                id="modal-detalle"
+                rows={3}
+                maxLength={1000}
+                value={detalleAccion}
+                onChange={(e) => setDetalleAccion(e.target.value)}
+                className="entrada"
+              />
+            </div>
+
+            <div className="flex justify-end gap-3">
+              <button type="button" onClick={() => setModalAccion(null)} className="boton-secundario">
+                Volver
+              </button>
+              <button
+                type="button"
+                disabled={ocupado || (modalAccion.tipo === "reasignar" ? !tecnicoModalId : !motivoId)}
+                onClick={confirmarModalAccion}
+                className="boton"
+              >
+                Confirmar
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );

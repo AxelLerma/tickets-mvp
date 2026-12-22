@@ -6,9 +6,23 @@ import { useApi } from "@/lib/api";
 import { estaVencido, fechaHora } from "@/lib/formato";
 import type { Ticket } from "@/lib/tipos";
 
-function Lista({ tickets, mostrarTecnico }: { tickets: Ticket[]; mostrarTecnico?: boolean }) {
+function porFechaObjetivo(a: Ticket, b: Ticket): number {
+  const ta = a.fechaObjetivo ? new Date(a.fechaObjetivo).getTime() : Number.MAX_SAFE_INTEGER;
+  const tb = b.fechaObjetivo ? new Date(b.fechaObjetivo).getTime() : Number.MAX_SAFE_INTEGER;
+  return ta - tb;
+}
+
+function Lista({
+  tickets,
+  mostrarTecnico,
+  borde,
+}: {
+  tickets: Ticket[];
+  mostrarTecnico?: boolean;
+  borde?: string;
+}) {
   return (
-    <ul className="panel divide-y divide-borde">
+    <ul className={`panel divide-y divide-borde ${borde ?? ""}`}>
       {tickets.map((t) => (
         <li key={t.id}>
           <Link href={`/tickets/${t.id}`} className="block px-4 py-4 hover:bg-fondo">
@@ -36,20 +50,92 @@ function Lista({ tickets, mostrarTecnico }: { tickets: Ticket[]; mostrarTecnico?
   );
 }
 
+function SeccionCola({
+  titulo,
+  descripcion,
+  tickets,
+  claseTitulo,
+  claseInsignia,
+  bordeLista,
+}: {
+  titulo: string;
+  descripcion: string;
+  tickets: Ticket[];
+  claseTitulo: string;
+  claseInsignia: string;
+  bordeLista: string;
+}) {
+  if (tickets.length === 0) return null;
+
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className={`text-sm font-semibold uppercase tracking-wide ${claseTitulo}`}>{titulo}</h2>
+          <p className="text-xs text-suave">{descripcion}</p>
+        </div>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${claseInsignia}`}>
+          {tickets.length}
+        </span>
+      </div>
+      <Lista tickets={tickets} borde={bordeLista} />
+    </section>
+  );
+}
+
 export default function ColaTecnico() {
   const { datos, error, cargando } = useApi<{ tickets: Ticket[]; grupo: Ticket[] }>("/tecnico/cola");
+
+  const tickets = datos?.tickets ?? [];
+  const vencidos = tickets.filter((t) => estaVencido(t)).sort(porFechaObjetivo);
+  const prioridadAlta = tickets
+    .filter((t) => !estaVencido(t) && t.prioridad === "alta")
+    .sort(porFechaObjetivo);
+  const aTiempo = tickets
+    .filter((t) => !estaVencido(t) && t.prioridad !== "alta")
+    .sort(porFechaObjetivo);
 
   return (
     <>
       <h1 className="titulo-pagina">Mi cola de trabajo</h1>
-      <p className="-mt-4 mb-6 text-sm text-suave">Ordenada por prioridad y fecha objetivo.</p>
+      <p className="-mt-4 mb-6 text-sm text-suave">
+        Agrupada por urgencia: primero vencidos, después prioridad alta y al final los tickets a tiempo.
+      </p>
 
       {error && <div className="alerta-error">{error}</div>}
       {cargando && <p className="text-sm text-suave">Cargando…</p>}
-      {datos && datos.tickets.length === 0 && (
+      {datos && tickets.length === 0 && (
         <p className="panel p-6 text-center text-sm text-suave">No hay tickets asignados por el momento.</p>
       )}
-      {datos && datos.tickets.length > 0 && <Lista tickets={datos.tickets} />}
+
+      {datos && tickets.length > 0 && (
+        <div className="space-y-8">
+          <SeccionCola
+            titulo="Vencidos"
+            descripcion="La fecha objetivo ya pasó. Atiéndelos primero."
+            tickets={vencidos}
+            claseTitulo="text-error"
+            claseInsignia="bg-error/15 text-error"
+            bordeLista="border-error/40"
+          />
+          <SeccionCola
+            titulo="Prioridad alta (en riesgo)"
+            descripcion="Tickets urgentes que aún no vencen."
+            tickets={prioridadAlta}
+            claseTitulo="text-rosa"
+            claseInsignia="bg-rosa/15 text-rosa"
+            bordeLista="border-rosa/40"
+          />
+          <SeccionCola
+            titulo="A tiempo"
+            descripcion="Tickets de prioridad normal o baja dentro de plazo."
+            tickets={aTiempo}
+            claseTitulo="text-[#0f766e]"
+            claseInsignia="bg-[#0f766e]/15 text-[#0f766e]"
+            bordeLista="border-borde"
+          />
+        </div>
+      )}
 
       {datos && datos.grupo.length > 0 && (
         <section className="mt-10">

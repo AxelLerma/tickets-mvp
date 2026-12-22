@@ -91,6 +91,53 @@ async function agregarComentario(ticketId: number, usuarioId: number | null, tex
   ]);
 }
 
+async function notificarComentario(usuario: UsuarioSesion, ticket: TicketVista, texto: string) {
+  const fila = await uno<{ reportanteId: number; tecnicoId: number | null }>(
+    "SELECT reportante_id, tecnico_id FROM tickets WHERE id = ?",
+    [ticket.id],
+  );
+  if (!fila) return;
+
+  const destinatarios = new Set<number>();
+
+  if (usuario.rol === "reportante") {
+    if (fila.tecnicoId) {
+      destinatarios.add(fila.tecnicoId);
+    } else {
+      const managers = await consultar<{ id: number }>(
+        "SELECT id FROM usuarios WHERE rol = 'manager' AND activo = TRUE",
+      );
+      for (const m of managers) destinatarios.add(m.id);
+    }
+  } else {
+    destinatarios.add(fila.reportanteId);
+    if (usuario.rol === "tecnico") {
+      const managers = await consultar<{ id: number }>(
+        "SELECT id FROM usuarios WHERE rol = 'manager' AND activo = TRUE",
+      );
+      for (const m of managers) destinatarios.add(m.id);
+    } else if (usuario.rol === "manager" && fila.tecnicoId) {
+      destinatarios.add(fila.tecnicoId);
+    }
+  }
+
+  destinatarios.delete(usuario.id);
+  if (destinatarios.size === 0) return;
+
+  const resumen = texto.trim().length > 100 ? `${texto.trim().slice(0, 97)}...` : texto.trim();
+  const titulo = `Nuevo mensaje en ${ticket.folio}`;
+  const mensaje = `${usuario.nombre}: ${resumen}`;
+  const ahora = ahoraIso();
+
+  for (const destinatarioId of destinatarios) {
+    await ejecutar(
+      `INSERT INTO notificaciones (usuario_id, ticket_id, tipo, titulo, mensaje, creada_en)
+       VALUES (?, ?, 'comentario', ?, ?, ?)`,
+      [destinatarioId, ticket.id, titulo, mensaje, ahora],
+    );
+  }
+}
+
 function dentroDeVentana(cerradoEn: string | null): boolean {
   return !!cerradoEn && Date.now() - new Date(cerradoEn).getTime() <= VENTANA_REAPERTURA_HORAS * 3_600_000;
 }
@@ -280,7 +327,7 @@ export async function reabrirTicket(usuario: UsuarioSesion, ticketId: number, mo
         `Han pasado más de ${VENTANA_REAPERTURA_HORAS} horas desde el cierre. Solicite al coordinador que lo reabra o registre un nuevo reporte relacionado.`,
       );
     }
-    if (usuario.rol !== "reportante" && usuario.rol !== "manager") {
+    if (usuario.rol !== "manager") {
       throw new ErrorNegocio("No tiene permiso para reabrir tickets.", 403);
     }
 
@@ -314,19 +361,20 @@ export async function cancelarTicket(usuario: UsuarioSesion, ticketId: number, m
 }
 
 export async function comentar(usuario: UsuarioSesion, ticketId: number, texto: string) {
-  const t = await cargar(usuario, ticketId);
-  if (esUnoDe(t.estado, ESTADOS.CERRADO, ESTADOS.CANCELADO)) {
-    throw new ErrorNegocio("El ticket ya no admite comentarios. Si el problema continúa, reábralo.");
-  }
-  await agregarComentario(t.id, usuario.id, texto, "comentario");
+  await transaccion(async () => {
+    const t = await cargar(usuario, ticketId);
+    if (esUnoDe(t.estado, ESTADOS.CERRADO, ESTADOS.CANCELADO)) {
+      throw new ErrorNegocio("El ticket ya no admite comentarios. Si el problema continúa, reábralo.");
+    }
+    await agregarComentario(t.id, usuario.id, texto, "comentario");
+    await notificarComentario(usuario, t, texto);
+  });
 }
 
 export async function obtenerDetalle(usuario: UsuarioSesion, id: number) {
   const ticket = await cargar(usuario, id);
   const esReportante = usuario.rol === "reportante";
   const esTecnicoAsignado = usuario.rol === "tecnico" && ticket.tecnicoId === usuario.id;
-  const fila = await uno<{ cerradoEn: string | null }>("SELECT cerrado_en FROM tickets WHERE id = ?", [id]);
-  const cerradoEn = fila?.cerradoEn ?? null;
 
   const comentarios = await consultar(
     `SELECT c.id, c.usuario_id AS autor_id, c.texto, c.tipo, c.creado_en,
@@ -353,7 +401,7 @@ export async function obtenerDetalle(usuario: UsuarioSesion, id: number) {
     ponerEnEspera: gestionaEspera && ESTADOS_PARA_ESPERA.includes(ticket.estado),
     terminarEspera: gestionaEspera && ticket.estado === ESTADOS.EN_ESPERA,
     comentar: !esUnoDe(ticket.estado, ESTADOS.CERRADO, ESTADOS.CANCELADO) && usuario.rol !== "admin",
-    reabrir: ticket.estado === ESTADOS.CERRADO && (usuario.rol === "manager" || (esReportante && dentroDeVentana(cerradoEn))),
+    reabrir: ticket.estado === ESTADOS.CERRADO && usuario.rol === "manager",
     cancelar: usuario.rol === "manager" && !esUnoDe(ticket.estado, ESTADOS.CERRADO, ESTADOS.CANCELADO),
     etapasEvidencia: etapasPermitidas(usuario, ticket),
   };
