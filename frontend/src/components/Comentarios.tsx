@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, useAccion } from "@/lib/api";
 import { fechaHora } from "@/lib/formato";
 import type { Comentario } from "@/lib/tipos";
@@ -50,9 +50,11 @@ export function Comentarios({
   }, [obligarRespuesta]);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("chat") !== "1") return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("chat") !== "1") return;
     setAbierto(true);
+    url.searchParams.delete("chat");
+    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
     setTimeout(() => {
       campoTexto.current?.focus();
     }, 100);
@@ -81,6 +83,21 @@ export function Comentarios({
   const noLeidos = abierto
     ? 0
     : mensajesAjenos.filter((c) => c.id > ultimoVistoId).length;
+
+  function enviarMensaje() {
+    if (ocupado || !texto.trim()) return;
+    ejecutar(async () => {
+      await api(`/tickets/${ticketId}/comentarios`, { method: "POST", body: JSON.stringify({ texto }) });
+      setTexto("");
+    });
+  }
+
+  function manejarTecla(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      enviarMensaje();
+    }
+  }
 
   return (
     <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end">
@@ -150,19 +167,15 @@ export function Comentarios({
                 id="comentario"
                 value={texto}
                 onChange={(e) => setTexto(e.target.value)}
+                onKeyDown={manejarTecla}
                 rows={2}
                 maxLength={2000}
-                placeholder={obligarRespuesta ? "Escribe tu respuesta obligatoria…" : "Escribe un mensaje…"}
+                placeholder={obligarRespuesta ? "Escribe tu respuesta obligatoria…" : "Escribe un mensaje… (Enter para enviar)"}
                 className="entrada text-sm"
               />
               <button
                 disabled={ocupado || !texto.trim()}
-                onClick={() =>
-                  ejecutar(async () => {
-                    await api(`/tickets/${ticketId}/comentarios`, { method: "POST", body: JSON.stringify({ texto }) });
-                    setTexto("");
-                  })
-                }
+                onClick={enviarMensaje}
                 className="boton w-full"
               >
                 {obligarRespuesta ? "Responder y continuar" : "Enviar"}
