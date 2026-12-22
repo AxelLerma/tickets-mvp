@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApi } from "@/lib/api";
 import { fechaHora } from "@/lib/formato";
 import type { Ticket } from "@/lib/tipos";
@@ -27,8 +27,27 @@ function SkeletonLista() {
 }
 
 export default function MisSolicitudes() {
-  const { datos, error, cargando } = useApi<{ tickets: Ticket[] }>("/tickets/mios");
+  const { datos, error, cargando, recargar } = useApi<{ tickets: Ticket[] }>("/tickets/mios");
   const [vista, setVista] = useState<"abiertos" | "cerrados">("abiertos");
+  const recargarRef = useRef(recargar);
+
+  useEffect(() => {
+    recargarRef.current = recargar;
+  });
+
+  useEffect(() => {
+    const actualizar = () => {
+      if (document.visibilityState === "visible") recargarRef.current();
+    };
+    const intervalo = setInterval(actualizar, 15000);
+    window.addEventListener("focus", actualizar);
+    document.addEventListener("visibilitychange", actualizar);
+    return () => {
+      clearInterval(intervalo);
+      window.removeEventListener("focus", actualizar);
+      document.removeEventListener("visibilitychange", actualizar);
+    };
+  }, []);
 
   const tickets = datos?.tickets ?? [];
   const abiertos = tickets.filter((t) => !ESTADOS_FINALIZADOS.has(t.estado));
@@ -45,7 +64,7 @@ export default function MisSolicitudes() {
       </div>
 
       {error && <div className="alerta-error">{error}</div>}
-      {cargando && <SkeletonLista />}
+      {cargando && !datos && <SkeletonLista />}
 
       {datos && tickets.length === 0 && (
         <p className="panel p-6 text-center text-sm text-suave">Aún no se ha registrado ninguna solicitud.</p>

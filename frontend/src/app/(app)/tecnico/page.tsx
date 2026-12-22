@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import { InsigniaEstado, Prioridad } from "@/components/Insignias";
 import { useApi } from "@/lib/api";
 import { estaVencido, fechaHora } from "@/lib/formato";
@@ -111,7 +112,26 @@ function SeccionCola({
 }
 
 export default function ColaTecnico() {
-  const { datos, error, cargando } = useApi<{ tickets: Ticket[]; grupo: Ticket[] }>("/tecnico/cola");
+  const { datos, error, cargando, recargar } = useApi<{ tickets: Ticket[]; grupo: Ticket[] }>("/tecnico/cola");
+  const recargarRef = useRef(recargar);
+
+  useEffect(() => {
+    recargarRef.current = recargar;
+  });
+
+  useEffect(() => {
+    const actualizar = () => {
+      if (document.visibilityState === "visible") recargarRef.current();
+    };
+    const intervalo = setInterval(actualizar, 15000);
+    window.addEventListener("focus", actualizar);
+    document.addEventListener("visibilitychange", actualizar);
+    return () => {
+      clearInterval(intervalo);
+      window.removeEventListener("focus", actualizar);
+      document.removeEventListener("visibilitychange", actualizar);
+    };
+  }, []);
 
   const tickets = datos?.tickets ?? [];
   const vencidos = tickets.filter((t) => estaVencido(t)).sort(porFechaObjetivo);
@@ -130,7 +150,7 @@ export default function ColaTecnico() {
       </p>
 
       {error && <div className="alerta-error">{error}</div>}
-      {cargando && <SkeletonCola />}
+      {cargando && !datos && <SkeletonCola />}
       {datos && tickets.length === 0 && (
         <p className="panel p-6 text-center text-sm text-suave">No hay tickets asignados por el momento.</p>
       )}
