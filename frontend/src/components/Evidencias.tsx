@@ -5,6 +5,7 @@ import { subirArchivo } from "@/lib/api";
 import { ETIQUETAS_ETAPA, fechaHora, tamanoLegible } from "@/lib/formato";
 import type { Etapa, Evidencia } from "@/lib/tipos";
 import { useSesion } from "./SesionProvider";
+import { useToast } from "./Toast";
 
 interface Props {
   ticketId: number;
@@ -26,6 +27,7 @@ function tipoCorto(mime: string): string {
 
 export function Evidencias({ ticketId, evidencias, etapasPermitidas, alCambiar }: Props) {
   const { usuario } = useSesion();
+  const { mostrarToast } = useToast();
   const [progreso, setProgreso] = useState<number | null>(null);
   const [etapaSubiendo, setEtapaSubiendo] = useState<Etapa | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -41,9 +43,12 @@ export function Evidencias({ ticketId, evidencias, etapasPermitidas, alCambiar }
         { ticketId: String(ticketId), etapa: etapaSubida, ...(reemplazaId ? { reemplazaId: String(reemplazaId) } : {}) },
         setProgreso,
       );
+      mostrarToast(reemplazaId ? "Evidencia reemplazada" : "Evidencia subida correctamente");
       alCambiar();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "No fue posible subir el archivo.");
+      const msg = e instanceof Error ? e.message : "No fue posible subir el archivo.";
+      setError(msg);
+      mostrarToast(msg, "error");
     } finally {
       setProgreso(null);
       setEtapaSubiendo(null);
@@ -60,12 +65,12 @@ export function Evidencias({ ticketId, evidencias, etapasPermitidas, alCambiar }
       ) : (
         <ul className="divide-y divide-borde">
           {evidencias.map((ev) => (
-            <li key={ev.id} className={`flex gap-3 py-3 ${ev.reemplazadaPor ? "opacity-60" : ""}`}>
+            <li key={ev.id} className={`flex gap-3 py-3 transition-opacity duration-150 ${ev.reemplazadaPor ? "opacity-60" : ""}`}>
               <a
                 href={`/api/evidencias/${ev.id}/archivo`}
                 target="_blank"
                 rel="noreferrer"
-                className="shrink-0"
+                className="shrink-0 transition-transform duration-150 hover:scale-[1.03]"
                 onClick={(e) => {
                   if (ev.mime.startsWith("image/")) {
                     e.preventDefault();
@@ -74,7 +79,6 @@ export function Evidencias({ ticketId, evidencias, etapasPermitidas, alCambiar }
                 }}
               >
                 {ev.tieneMiniatura ? (
-                  // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={`/api/evidencias/${ev.id}/miniatura`}
                     alt={ev.nombre}
@@ -95,7 +99,7 @@ export function Evidencias({ ticketId, evidencias, etapasPermitidas, alCambiar }
                 </p>
               </div>
               {!ev.reemplazadaPor && ev.autorId === usuario.id && etapasPermitidas.includes(ev.etapa) && (
-                <label className="cursor-pointer self-center text-sm text-institucional underline underline-offset-2">
+                <label className="cursor-pointer self-center text-sm text-institucional underline underline-offset-2 transition-opacity hover:opacity-80">
                   Reemplazar
                   <input
                     type="file"
@@ -118,7 +122,7 @@ export function Evidencias({ ticketId, evidencias, etapasPermitidas, alCambiar }
         <div className="mt-4 space-y-3 border-t border-borde pt-4">
           <div className={`grid gap-3 ${etapasPermitidas.length > 1 ? "sm:grid-cols-2" : ""}`}>
             {etapasPermitidas.map((etapa) => (
-              <div key={etapa} className="rounded-md border border-borde p-3">
+              <div key={etapa} className="rounded-md border border-borde p-3 transition-colors duration-150 hover:border-institucional">
                 <label htmlFor={`archivo-${etapa}`} className="etiqueta mb-1">
                   {ETIQUETAS_ETAPA[etapa] ?? etapa}
                 </label>
@@ -140,12 +144,19 @@ export function Evidencias({ ticketId, evidencias, etapasPermitidas, alCambiar }
           </div>
           <p className="text-xs text-suave">Imagen, PDF o video corto. Los archivos se almacenan de forma privada y no se eliminan.</p>
           {progreso !== null && (
-            <div>
-              <div className="h-1.5 w-full bg-borde">
-                <div className="h-full bg-institucional transition-[width]" style={{ width: `${progreso}%` }} />
+            <div className="animar-desplegar">
+              <div className="relative h-2 w-full overflow-hidden rounded-full bg-borde">
+                {progreso > 0 && progreso < 100 ? (
+                  <div className="h-full bg-institucional transition-[width] duration-150" style={{ width: `${progreso}%` }} />
+                ) : (
+                  <div className="barra-subida h-full w-1/3 rounded-full bg-institucional" />
+                )}
               </div>
-              <p className="mt-1 text-xs text-suave">
-                Subiendo {etapaSubiendo ? `(${ETIQUETAS_ETAPA[etapaSubiendo] ?? etapaSubiendo})` : ""}… {progreso}%
+              <p className="mt-1.5 flex items-center gap-2 text-xs text-suave">
+                <span className="h-3 w-3 animate-spin rounded-full border-2 border-institucional border-t-transparent" />
+                <span>
+                  Subiendo {etapaSubiendo ? `(${ETIQUETAS_ETAPA[etapaSubiendo] ?? etapaSubiendo})` : ""}… {progreso}%
+                </span>
               </p>
             </div>
           )}
@@ -153,9 +164,9 @@ export function Evidencias({ ticketId, evidencias, etapasPermitidas, alCambiar }
       )}
 
       {visor && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4" onClick={() => setVisor(null)}>
+        <div className="animar-entrada fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4" onClick={() => setVisor(null)}>
           <button
-            className="absolute right-4 top-4 text-3xl text-white hover:text-gray-300"
+            className="absolute right-4 top-4 cursor-pointer text-3xl text-white transition-opacity hover:text-gray-300"
             onClick={() => setVisor(null)}
             aria-label="Cerrar visor"
           >

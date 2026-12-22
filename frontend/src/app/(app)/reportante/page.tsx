@@ -9,6 +9,23 @@ import { InsigniaEstado } from "@/components/Insignias";
 
 const ESTADOS_FINALIZADOS = new Set(["cerrado", "cancelado"]);
 
+function SkeletonLista() {
+  return (
+    <div className="panel animate-pulse divide-y divide-borde">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="space-y-2 px-4 py-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="h-3 w-24 rounded bg-borde" />
+            <div className="h-5 w-16 rounded-full bg-borde" />
+          </div>
+          <div className="h-4 w-2/3 rounded bg-borde" />
+          <div className="h-3 w-1/3 rounded bg-borde" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function MisSolicitudes() {
   const { datos, error, cargando } = useApi<{ tickets: Ticket[] }>("/tickets/mios");
   const [vista, setVista] = useState<"abiertos" | "cerrados">("abiertos");
@@ -28,7 +45,7 @@ export default function MisSolicitudes() {
       </div>
 
       {error && <div className="alerta-error">{error}</div>}
-      {cargando && <p className="text-sm text-suave">Cargando…</p>}
+      {cargando && <SkeletonLista />}
 
       {datos && tickets.length === 0 && (
         <p className="panel p-6 text-center text-sm text-suave">Aún no se ha registrado ninguna solicitud.</p>
@@ -40,7 +57,7 @@ export default function MisSolicitudes() {
             <button
               type="button"
               onClick={() => setVista("abiertos")}
-              className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors ${
+              className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-sm font-medium transition-all duration-150 active:scale-95 ${
                 vista === "abiertos"
                   ? "border-institucional bg-institucional text-white"
                   : "border-borde bg-white text-suave hover:border-institucional hover:text-tinta"
@@ -51,7 +68,7 @@ export default function MisSolicitudes() {
             <button
               type="button"
               onClick={() => setVista("cerrados")}
-              className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors ${
+              className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-sm font-medium transition-all duration-150 active:scale-95 ${
                 vista === "cerrados"
                   ? "border-institucional bg-institucional text-white"
                   : "border-borde bg-white text-suave hover:border-institucional hover:text-tinta"
@@ -68,10 +85,13 @@ export default function MisSolicitudes() {
                 : "Aún no tienes solicitudes cerradas o canceladas."}
             </p>
           ) : (
-            <ul className="panel divide-y divide-borde">
+            <ul className="panel animar-desplegar divide-y divide-borde">
               {visibles.map((t) => (
                 <li key={t.id}>
-                  <Link href={`/tickets/${t.id}`} className="block px-4 py-4 hover:bg-fondo">
+                  <Link
+                    href={`/tickets/${t.id}`}
+                    className="block px-4 py-4 transition-all duration-150 hover:translate-x-0.5 hover:bg-fondo"
+                  >
                     <div className="flex items-center justify-between gap-3">
                       <span className="font-mono text-xs text-suave">{t.folio}</span>
                       <InsigniaEstado estado={t.estado} />

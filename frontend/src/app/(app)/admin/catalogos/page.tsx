@@ -15,7 +15,7 @@ interface Elemento {
 }
 
 type Datos = Record<string, Elemento[]>;
-type Accion = (peticion: () => Promise<unknown>) => Promise<void>;
+type Accion = (peticion: () => Promise<unknown>, mensaje?: string) => Promise<boolean>;
 
 interface Seccion {
   clave: string;
@@ -61,6 +61,7 @@ function Bloque({
 }) {
   const [mostrarAgregar, setMostrarAgregar] = useState(false);
   const [editando, setEditando] = useState<number | null>(null);
+  const [guardadoId, setGuardadoId] = useState<number | null>(null);
   const [texto, setTexto] = useState("");
   const [padreEditado, setPadreEditado] = useState("");
   const [abiertos, setAbiertos] = useState<Record<string, boolean>>({});
@@ -74,6 +75,13 @@ function Bloque({
           (el.padre?.toLowerCase().includes(termino) ?? false),
       )
     : elementos;
+
+  function marcarGuardado(id: number) {
+    setGuardadoId(id);
+    setTimeout(() => {
+      setGuardadoId((actual) => (actual === id ? null : actual));
+    }, 1500);
+  }
 
   function agregar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -90,7 +98,7 @@ function Bloque({
       });
       formulario.reset();
       setMostrarAgregar(false);
-    });
+    }, "Elemento agregado");
   }
 
   function iniciarEdicion(el: Elemento) {
@@ -114,6 +122,8 @@ function Bloque({
       });
       setEditando(null);
       setPadreEditado("");
+    }, "Cambios guardados").then((ok) => {
+      if (ok) marcarGuardado(id);
     });
   }
 
@@ -123,11 +133,16 @@ function Bloque({
         method: "PATCH",
         body: JSON.stringify({ prioridad }),
       }),
-    );
+    "Prioridad actualizada").then((ok) => {
+      if (ok) marcarGuardado(el.id);
+    });
   }
 
   function cambiarEstado(el: Elemento) {
-    accion(() => api(`/admin/catalogos/${seccion.clave}/${el.id}`, { method: "PATCH", body: JSON.stringify({ activo: !el.activo }) }));
+    accion(
+      () => api(`/admin/catalogos/${seccion.clave}/${el.id}`, { method: "PATCH", body: JSON.stringify({ activo: !el.activo }) }),
+      el.activo ? "Elemento desactivado" : "Elemento activado",
+    );
   }
 
   async function quitarElemento(el: Elemento) {
@@ -135,7 +150,7 @@ function Bloque({
     if (!confirmar) return;
     accion(async () => {
       await api(`/admin/catalogos/${seccion.clave}/${el.id}`, { method: "DELETE" });
-    });
+    }, "Elemento quitado");
   }
 
   function alternarGrupo(grupo: string) {
@@ -143,8 +158,9 @@ function Bloque({
   }
 
   function renderFila(el: Elemento) {
+    const recienGuardado = guardadoId === el.id;
     return (
-      <li key={el.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+      <li key={el.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm transition-colors duration-150">
         {editando === el.id ? (
           <div className="flex min-w-48 flex-1 flex-wrap gap-2">
             <input value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={120} className="entrada min-w-48 flex-1" />
@@ -202,6 +218,11 @@ function Bloque({
             </>
           ) : (
             <>
+              {recienGuardado && (
+                <span className="animar-desplegar rounded-full bg-institucional/15 px-2 py-0.5 text-xs font-medium text-institucional">
+                  ✓ Guardado
+                </span>
+              )}
               <button onClick={() => iniciarEdicion(el)} className="cursor-pointer text-institucional underline underline-offset-2">
                 {seccion.padre ? "Editar" : "Renombrar"}
               </button>
@@ -251,7 +272,7 @@ function Bloque({
 
       <div className="panel">
         {mostrarAgregar && (
-          <form onSubmit={agregar} className="space-y-3 border-b-2 border-borde bg-fondo/60 p-4">
+          <form onSubmit={agregar} className="animar-desplegar space-y-3 border-b-2 border-borde bg-fondo/60 p-4">
             <p className="text-xs font-semibold uppercase tracking-wide text-ciruela">
               Nuevo elemento en {seccion.titulo.toLowerCase()}
             </p>
@@ -343,15 +364,24 @@ function Bloque({
 export default function Catalogos() {
   const { datos, error, cargando, recargar } = useApi<Datos>("/admin/catalogos");
   const [fallo, setFallo] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState("");
 
-  const accion: Accion = async (peticion) => {
+  const accion: Accion = async (peticion, mensaje) => {
     setFallo(null);
     try {
       await peticion();
       recargar();
+      if (mensaje) {
+        setAviso(mensaje);
+        setTimeout(() => {
+          setAviso((actual) => (actual === mensaje ? null : actual));
+        }, 2600);
+      }
+      return true;
     } catch (e) {
       setFallo(e instanceof Error ? e.message : "No fue posible completar la acción.");
+      return false;
     }
   };
 
@@ -397,6 +427,15 @@ export default function Catalogos() {
               busqueda={busqueda}
             />
           ))}
+        </div>
+      )}
+
+      {aviso && (
+        <div
+          role="status"
+          className="animar-toast fixed bottom-4 left-4 z-50 rounded-md border border-institucional bg-institucional px-4 py-2.5 text-sm font-medium text-white shadow-lg"
+        >
+          ✓ {aviso}
         </div>
       )}
     </>

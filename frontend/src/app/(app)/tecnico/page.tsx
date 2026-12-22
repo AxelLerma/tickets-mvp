@@ -12,6 +12,30 @@ function porFechaObjetivo(a: Ticket, b: Ticket): number {
   return ta - tb;
 }
 
+function SkeletonCola() {
+  return (
+    <div className="animate-pulse space-y-6">
+      {[0, 1].map((g) => (
+        <div key={g} className="space-y-2">
+          <div className="h-4 w-36 rounded bg-borde" />
+          <div className="panel divide-y divide-borde">
+            {[0, 1].map((i) => (
+              <div key={i} className="space-y-2 px-4 py-4">
+                <div className="flex justify-between">
+                  <div className="h-3 w-24 rounded bg-borde" />
+                  <div className="h-5 w-16 rounded-full bg-borde" />
+                </div>
+                <div className="h-4 w-3/4 rounded bg-borde" />
+                <div className="h-3 w-1/2 rounded bg-borde" />
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Lista({
   tickets,
   mostrarTecnico,
@@ -25,7 +49,10 @@ function Lista({
     <ul className={`panel divide-y divide-borde ${borde ?? ""}`}>
       {tickets.map((t) => (
         <li key={t.id}>
-          <Link href={`/tickets/${t.id}`} className="block px-4 py-4 hover:bg-fondo">
+          <Link
+            href={`/tickets/${t.id}`}
+            className="block px-4 py-4 transition-all duration-150 hover:translate-x-0.5 hover:bg-fondo"
+          >
             <div className="flex items-center justify-between gap-3">
               <span className="font-mono text-xs text-suave">{t.folio}</span>
               <InsigniaEstado estado={t.estado} />
@@ -68,7 +95,7 @@ function SeccionCola({
   if (tickets.length === 0) return null;
 
   return (
-    <section className="space-y-2">
+    <section className="animar-desplegar space-y-2">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className={`text-sm font-semibold uppercase tracking-wide ${claseTitulo}`}>{titulo}</h2>
@@ -103,7 +130,7 @@ export default function ColaTecnico() {
       </p>
 
       {error && <div className="alerta-error">{error}</div>}
-      {cargando && <p className="text-sm text-suave">Cargando…</p>}
+      {cargando && <SkeletonCola />}
       {datos && tickets.length === 0 && (
         <p className="panel p-6 text-center text-sm text-suave">No hay tickets asignados por el momento.</p>
       )}

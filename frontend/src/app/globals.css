@@ -51,8 +51,55 @@
   }
 }
 
+@keyframes burbuja-entrada {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toast-entrada {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes destello-estado {
+  0% {
+    transform: scale(0.92);
+    filter: brightness(1.25);
+  }
+  50% {
+    transform: scale(1.06);
+    filter: brightness(1.1);
+  }
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+}
+
+@keyframes barra-progreso {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
 body {
   @apply bg-fondo text-tinta antialiased;
+  transition: background-color 200ms ease, color 200ms ease;
 }
 
 @layer components {
@@ -60,7 +107,10 @@ body {
     @apply mb-6 text-xl font-semibold tracking-tight text-ciruela;
   }
   .panel {
-    @apply rounded-sm border-2 border-borde bg-superficie shadow-[3px_3px_0_rgba(75,35,119,0.18)] transition-colors duration-150;
+    @apply rounded-sm border-2 border-borde bg-superficie shadow-[3px_3px_0_rgba(75,35,119,0.18)] transition-colors duration-200;
+  }
+  .tarjeta-interactiva {
+    @apply transition-all duration-150 hover:-translate-y-0.5 hover:border-institucional hover:shadow-md active:translate-y-0;
   }
   .etiqueta {
     @apply mb-1 block text-sm font-medium text-ciruela;
@@ -85,6 +135,18 @@ body {
   }
   .animar-pulso-sutil {
     animation: pulso-sutil 2.2s ease-in-out infinite;
+  }
+  .animar-burbuja {
+    animation: burbuja-entrada 180ms ease-out both;
+  }
+  .animar-toast {
+    animation: toast-entrada 200ms ease-out both;
+  }
+  .animar-estado {
+    animation: destello-estado 320ms ease-out both;
+  }
+  .barra-subida {
+    animation: barra-progreso 1.1s ease-in-out infinite;
   }
 }
 
@@ -159,10 +221,18 @@ html.oscuro .panel-flotante {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  body,
+  .panel,
+  .tarjeta-interactiva,
   .animar-entrada,
   .animar-desplegar,
-  .animar-pulso-sutil {
+  .animar-pulso-sutil,
+  .animar-burbuja,
+  .animar-toast,
+  .animar-estado,
+  .barra-subida {
     animation: none !important;
+    transition: none !important;
   }
 }
 

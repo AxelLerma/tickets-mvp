@@ -5,6 +5,7 @@ import { api, subirArchivo, useAccion, useApi } from "@/lib/api";
 import { duracion, fechaHora } from "@/lib/formato";
 import type { Catalogos, DatosTecnico, Detalle, Etapa } from "@/lib/tipos";
 import { useSesion } from "./SesionProvider";
+import { useToast } from "./Toast";
 
 const MIN_ENCONTRO = 30;
 
@@ -58,6 +59,7 @@ function ZonaEvidencia({
   resaltado?: boolean;
   recargar: () => void;
 }) {
+  const { mostrarToast } = useToast();
   const [progreso, setProgreso] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const completa = cantidadActual > 0;
@@ -68,9 +70,12 @@ function ZonaEvidencia({
     setProgreso(0);
     try {
       await subirArchivo(archivo, { ticketId: String(ticketId), etapa }, setProgreso);
+      mostrarToast("Evidencia subida correctamente");
       recargar();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "No fue posible subir la evidencia.");
+      const msg = e instanceof Error ? e.message : "No fue posible subir la evidencia.";
+      setError(msg);
+      mostrarToast(msg, "error");
     } finally {
       setProgreso(null);
     }
@@ -79,7 +84,7 @@ function ZonaEvidencia({
   return (
     <div id={id} className="scroll-mt-36 space-y-2 rounded-lg transition-all duration-300">
       <label
-        className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-5 text-center transition-all duration-300 ${
+        className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-5 text-center transition-all duration-200 ${
           resaltado
             ? "border-amber-400 bg-amber-400/15 ring-2 ring-amber-400/70"
             : completa
@@ -98,11 +103,13 @@ function ZonaEvidencia({
           }}
         />
         <span
-          className={`mb-2 flex h-10 w-10 items-center justify-center rounded-full ${
+          className={`mb-2 flex h-10 w-10 items-center justify-center rounded-full transition-colors duration-200 ${
             completa ? "bg-[#0f766e] text-white" : "bg-institucional text-white"
           }`}
         >
-          {completa ? (
+          {progreso !== null ? (
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+          ) : completa ? (
             <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
             </svg>
@@ -132,8 +139,12 @@ function ZonaEvidencia({
       </label>
 
       {progreso !== null && (
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-borde">
-          <div className="h-full bg-institucional transition-[width]" style={{ width: `${progreso}%` }} />
+        <div className="animar-desplegar h-2 w-full overflow-hidden rounded-full bg-borde">
+          {progreso > 0 && progreso < 100 ? (
+            <div className="h-full bg-institucional transition-[width] duration-150" style={{ width: `${progreso}%` }} />
+          ) : (
+            <div className="barra-subida h-full w-1/3 rounded-full bg-institucional" />
+          )}
         </div>
       )}
       {error && <p className="text-xs font-medium text-error">{error}</p>}
@@ -146,14 +157,17 @@ function FormularioPaso({
   numeroPaso,
   ocupado,
   ejecutar,
+  mostrarToast,
 }: {
   ticketId: number;
   numeroPaso: number;
   ocupado: boolean;
   ejecutar: (accion: () => Promise<unknown>) => Promise<void>;
+  mostrarToast: (texto: string, tipo?: "exito" | "error" | "info") => void;
 }) {
   const [descripcion, setDescripcion] = useState("");
   const [resultado, setResultado] = useState("");
+  const [guardado, setGuardado] = useState(false);
   const haySinGuardar = descripcion.trim().length > 0 || resultado.trim().length > 0;
   const valido = descripcion.trim().length > 0 && resultado.trim().length > 0;
 
@@ -184,7 +198,7 @@ function FormularioPaso({
         className="entrada"
       />
       {haySinGuardar && (
-        <div className="rounded border border-[#d97706] bg-[#fef3c7] px-3 py-2 text-xs text-[#92400e]">
+        <div className="animar-desplegar rounded border border-[#d97706] bg-[#fef3c7] px-3 py-2 text-xs text-[#92400e]">
           Tienes texto sin guardar en este paso. Pulsa <strong>Guardar paso {numeroPaso}</strong> antes de salir para no perderlo.
         </div>
       )}
@@ -198,11 +212,14 @@ function FormularioPaso({
             });
             setDescripcion("");
             setResultado("");
+            setGuardado(true);
+            mostrarToast(`Paso ${numeroPaso} guardado`);
+            setTimeout(() => setGuardado(false), 1500);
           })
         }
-        className="boton"
+        className={`boton ${guardado ? "bg-[#0f766e] hover:bg-[#0f766e]" : ""}`}
       >
-        Guardar paso {numeroPaso}
+        {guardado ? "✓ Paso guardado" : `Guardar paso ${numeroPaso}`}
       </button>
     </div>
   );
@@ -210,6 +227,7 @@ function FormularioPaso({
 
 export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle; tecnico: DatosTecnico; recargar: () => void }) {
   const { usuario } = useSesion();
+  const { mostrarToast } = useToast();
   const { ticket, acciones, evidencias } = detalle;
   const { intervencion, pasos, esperas, cierre } = tecnico;
   const { error, ocupado, ejecutar } = useAccion(recargar);
@@ -224,6 +242,7 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
   const [detalleEspera, setDetalleEspera] = useState("");
   const [mostrarEspera, setMostrarEspera] = useState(false);
   const [estadoAutoguardado, setEstadoAutoguardado] = useState<string | null>(null);
+  const [borradorGuardado, setBorradorGuardado] = useState(false);
   const [avisoEspera, setAvisoEspera] = useState<string | null>(null);
   const [resaltado, setResaltado] = useState<string | null>(null);
   const timerResaltado = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -316,7 +335,6 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
     }, 3000);
 
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queSeHizo, comoSeDejo, materiales, motivoCierre]);
 
   return (
@@ -324,7 +342,7 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
       <h2 className="text-sm font-semibold uppercase tracking-wide text-suave">Atención técnica</h2>
       {error && <div className="alerta-error">{error}</div>}
       {avisoEspera && (
-        <div className="rounded border border-institucional/40 bg-aqua-claro px-4 py-2.5 text-sm text-institucional-oscuro">
+        <div className="animar-desplegar rounded border border-institucional/40 bg-aqua-claro px-4 py-2.5 text-sm text-institucional-oscuro">
           {avisoEspera}
         </div>
       )}
@@ -370,7 +388,12 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
 
             <button
               disabled={ocupado || !encontroValido || !hayEvidenciaInicial}
-              onClick={() => ejecutar(() => api(`${base}/iniciar`, { method: "POST", body: JSON.stringify({ comoSeEncontro: encontro }) }))}
+              onClick={() =>
+                ejecutar(async () => {
+                  await api(`${base}/iniciar`, { method: "POST", body: JSON.stringify({ comoSeEncontro: encontro }) });
+                  mostrarToast("Atención iniciada");
+                })
+              }
               className="boton"
             >
               Iniciar atención
@@ -380,7 +403,16 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
           <>
             <Dato titulo="Condición registrada originalmente" texto={intervencion.comoSeEncontro} />
             <AvisoTiempo accion="Retomar atención" />
-            <button disabled={ocupado} onClick={() => ejecutar(() => api(`${base}/iniciar`, { method: "POST", body: "{}" }))} className="boton">
+            <button
+              disabled={ocupado}
+              onClick={() =>
+                ejecutar(async () => {
+                  await api(`${base}/iniciar`, { method: "POST", body: "{}" });
+                  mostrarToast("Atención retomada");
+                })
+              }
+              className="boton"
+            >
               Retomar atención
             </button>
           </>
@@ -426,7 +458,7 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
           {pasos.length > 0 && (
             <ol className="divide-y divide-borde border border-borde bg-white">
               {pasos.map((p, idx) => (
-                <li key={p.id} className="px-3 py-3 text-sm">
+                <li key={p.id} className="animar-desplegar px-3 py-3 text-sm">
                   <p className="text-xs text-suave">
                     <span className="font-semibold text-tinta">Paso {idx + 1}</span> · {fechaHora(p.creadoEn)} · {p.autor}
                     {esManager && p.minutos != null ? ` · ${duracion(p.minutos)}` : ""}
@@ -450,7 +482,13 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
           )}
 
           {acciones.registrarTrabajo && (
-            <FormularioPaso ticketId={ticket.id} numeroPaso={pasos.length + 1} ocupado={ocupado} ejecutar={ejecutar} />
+            <FormularioPaso
+              ticketId={ticket.id}
+              numeroPaso={pasos.length + 1}
+              ocupado={ocupado}
+              ejecutar={ejecutar}
+              mostrarToast={mostrarToast}
+            />
           )}
         </div>
       )}
@@ -527,7 +565,7 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
               />
 
               <div
-                className={`rounded-lg border-2 p-4 ${
+                className={`rounded-lg border-2 p-4 transition-colors duration-200 ${
                   completo
                     ? "border-[#0f766e]/50 bg-[#0f766e]/5"
                     : "border-borde bg-white"
@@ -538,7 +576,7 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
                     Requisitos para cerrar el ticket
                   </p>
                   <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors duration-200 ${
                       completo
                         ? "bg-[#0f766e] text-white"
                         : "bg-lavanda text-ciruela"
@@ -606,11 +644,14 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
                       await api(`${base}/cierre`, { method: "PUT", body: JSON.stringify(datosCierre) });
                       const hora = new Date().toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
                       setEstadoAutoguardado(`Borrador guardado (${hora})`);
+                      setBorradorGuardado(true);
+                      mostrarToast("Borrador guardado");
+                      setTimeout(() => setBorradorGuardado(false), 1500);
                     })
                   }
                   className="boton-secundario"
                 >
-                  Guardar borrador
+                  {borradorGuardado ? "✓ Guardado" : "Guardar borrador"}
                 </button>
                 <button
                   disabled={ocupado || !completo}
@@ -618,6 +659,7 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
                     ejecutar(async () => {
                       await api(`${base}/cierre`, { method: "PUT", body: JSON.stringify(datosCierre) });
                       await api(`${base}/cerrar`, { method: "POST" });
+                      mostrarToast("Ticket cerrado correctamente");
                     })
                   }
                   className="boton"
@@ -683,6 +725,7 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
                 ejecutar(async () => {
                   await api(`${base}/espera/terminar`, { method: "POST" });
                   setAvisoEspera("Atención reanudada correctamente.");
+                  mostrarToast("Atención reanudada");
                 });
               }}
               className="boton-secundario"
@@ -692,7 +735,7 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
           ) : (
             mostrarEspera &&
             acciones.registrarTrabajo && (
-              <div className="space-y-2 rounded-md border border-borde p-3">
+              <div className="animar-desplegar space-y-2 rounded-md border border-borde p-3">
                 <select value={motivoEspera} onChange={(e) => setMotivoEspera(e.target.value)} aria-label="Motivo de la espera" className="entrada">
                   <option value="">Motivo de la espera…</option>
                   {catalogos?.motivos.espera.map((m) => (
@@ -722,6 +765,7 @@ export function PanelTecnico({ detalle, tecnico, recargar }: { detalle: Detalle;
                       setDetalleEspera("");
                       setMostrarEspera(false);
                       setAvisoEspera("Ticket puesto en espera correctamente. El tiempo quedó en pausa.");
+                      mostrarToast("Ticket puesto en espera");
                     });
                   }}
                   className="boton-secundario"

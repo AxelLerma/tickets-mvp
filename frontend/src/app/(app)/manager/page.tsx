@@ -13,6 +13,7 @@ import {
   YAxis,
 } from "recharts";
 import { InsigniaEstado } from "@/components/Insignias";
+import { useToast } from "@/components/Toast";
 import { api, useAccion, useApi } from "@/lib/api";
 import { duracion, fechaHora } from "@/lib/formato";
 import type { Catalogos } from "@/lib/tipos";
@@ -93,9 +94,29 @@ const ETIQUETA_PRIORIDAD: Record<Prioridad, string> = {
   alta: "Alto (3 pts)",
 };
 
+function SkeletonPanel() {
+  return (
+    <div className="animate-pulse space-y-8">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <div key={i} className="panel space-y-2 p-4">
+            <div className="h-8 w-12 rounded bg-borde" />
+            <div className="h-3 w-20 rounded bg-borde" />
+          </div>
+        ))}
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="panel h-64 p-5" />
+        <div className="panel h-64 p-5" />
+      </div>
+      <div className="panel h-48 p-5" />
+    </div>
+  );
+}
+
 function Indicador({ valor, texto, alerta }: { valor: number; texto: string; alerta?: boolean }) {
   return (
-    <div className="panel p-4">
+    <div className="panel tarjeta-interactiva p-4">
       <p className={`text-3xl font-semibold ${alerta && valor > 0 ? "text-error" : "text-ciruela"}`}>{valor}</p>
       <p className="text-sm text-suave">{texto}</p>
     </div>
@@ -113,7 +134,7 @@ function InsigniaCapacidad({ valor }: { valor: Capacidad }) {
 function InsigniaRiesgo({ valor }: { valor: Riesgo }) {
   if (!valor) return null;
   return valor === "vencido" ? (
-    <span className="mt-0.5 inline-block rounded border border-error/40 bg-error/10 px-1.5 py-0.5 text-[11px] font-semibold text-error">
+    <span className="animar-pulso-sutil mt-0.5 inline-block rounded border border-error/40 bg-error/10 px-1.5 py-0.5 text-[11px] font-semibold text-error">
       Vencido
     </span>
   ) : (
@@ -158,6 +179,7 @@ function TablaPeriodos({ titulo, filas }: { titulo: string; filas: Periodos[] })
 }
 
 export default function PanelOperativo() {
+  const { mostrarToast } = useToast();
   const [dias, setDias] = useState(30);
   const { datos, error, cargando, recargar } = useApi<Panel>(`/manager/dashboard?dias=${dias}`);
   const { datos: catalogos } = useApi<Catalogos>("/catalogos");
@@ -248,7 +270,9 @@ export default function PanelOperativo() {
         method: "POST",
         body: JSON.stringify({ ticketIds: elegidos, tecnicoId: Number(tecnicoId), comentario }),
       });
-      setAviso(`${r.reasignados} ticket(s) asignado(s) correctamente.`);
+      const msg = `${r.reasignados} ticket(s) asignado(s) correctamente.`;
+      setAviso(msg);
+      mostrarToast(msg);
       setSeleccion([]);
       setComentario("");
     });
@@ -258,7 +282,9 @@ export default function PanelOperativo() {
     setAviso(null);
     ejecutar(async () => {
       await api(`/manager/tickets/${t.id}/prioridad`, { method: "PATCH", body: JSON.stringify({ prioridad }) });
-      setAviso(`Nivel de ${t.folio} actualizado a ${ETIQUETA_PRIORIDAD[prioridad as Prioridad]}.`);
+      const msg = `Nivel de ${t.folio} actualizado a ${ETIQUETA_PRIORIDAD[prioridad as Prioridad]}.`;
+      setAviso(msg);
+      mostrarToast(msg);
     });
   }
 
@@ -269,9 +295,9 @@ export default function PanelOperativo() {
         method: "PATCH",
         body: JSON.stringify({ modalidad }),
       });
-      setAviso(
-        `Modalidad de ${t.folio} marcada como ${modalidad === "presencial" ? "Presencial (Alto · 3 pts)" : "En línea (Bajo · 1 pt)"}.`,
-      );
+      const msg = `Modalidad de ${t.folio} marcada como ${modalidad === "presencial" ? "Presencial (Alto · 3 pts)" : "En línea (Bajo · 1 pt)"}.`;
+      setAviso(msg);
+      mostrarToast(msg);
     });
   }
 
@@ -279,7 +305,9 @@ export default function PanelOperativo() {
     setAviso(null);
     ejecutar(async () => {
       await api(`/tickets/${t.id}/espera/terminar`, { method: "POST" });
-      setAviso(`Ticket ${t.folio} reanudado.`);
+      const msg = `Ticket ${t.folio} reanudado.`;
+      setAviso(msg);
+      mostrarToast(msg);
     });
   }
 
@@ -299,7 +327,9 @@ export default function PanelOperativo() {
             comentario: detalleAccion,
           }),
         });
-        setAviso(`Ticket ${ticket.folio} reasignado correctamente.`);
+        const msg = `Ticket ${ticket.folio} reasignado correctamente.`;
+        setAviso(msg);
+        mostrarToast(msg);
         setModalAccion(null);
         setTecnicoModalId("");
         setDetalleAccion("");
@@ -315,13 +345,17 @@ export default function PanelOperativo() {
           method: "POST",
           body: JSON.stringify({ motivoId: Number(motivoId), detalle: detalleAccion }),
         });
-        setAviso(`Ticket ${ticket.folio} puesto en espera.`);
+        const msg = `Ticket ${ticket.folio} puesto en espera.`;
+        setAviso(msg);
+        mostrarToast(msg);
       } else {
         await api(`/tickets/${ticket.id}/cancelar`, {
           method: "POST",
           body: JSON.stringify({ motivoId: Number(motivoId), detalle: detalleAccion }),
         });
-        setAviso(`Ticket ${ticket.folio} cancelado.`);
+        const msg = `Ticket ${ticket.folio} cancelado.`;
+        setAviso(msg);
+        mostrarToast(msg);
       }
       setModalAccion(null);
       setMotivoId("");
@@ -347,8 +381,8 @@ export default function PanelOperativo() {
 
       {error && <div className="alerta-error mb-4">{error}</div>}
       {errorAccion && <div className="alerta-error mb-4">{errorAccion}</div>}
-      {aviso && <div className="mb-4 border border-institucional/40 bg-aqua-claro px-4 py-3 text-sm text-institucional-oscuro">{aviso}</div>}
-      {cargando && <p className="text-sm text-suave">Cargando…</p>}
+      {aviso && <div className="animar-desplegar mb-4 border border-institucional/40 bg-aqua-claro px-4 py-3 text-sm text-institucional-oscuro">{aviso}</div>}
+      {cargando && <SkeletonPanel />}
 
       {datos && (
         <div className="space-y-8">
@@ -358,7 +392,7 @@ export default function PanelOperativo() {
             <Indicador valor={datos.totales.enRiesgo} texto="En riesgo" alerta />
             <Indicador valor={datos.totales.vencidos} texto="Vencidos" alerta />
             <Indicador valor={datos.totales.reabiertos} texto={`Reabiertos (${dias} días)`} />
-            <Link href="/manager/reincidencias" className="block transition-opacity hover:opacity-85">
+            <Link href="/manager/reincidencias" className="block">
               <Indicador
                 valor={datos.repetidos.categoriaSede.length + datos.repetidos.equipos.length}
                 texto={`Reincidencias (${dias} días)`}
@@ -464,7 +498,7 @@ export default function PanelOperativo() {
             </div>
 
             {elegidos.length > 0 && (
-              <div className="panel mb-3 grid gap-3 p-4 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end">
+              <div className="panel animar-desplegar mb-3 grid gap-3 p-4 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end">
                 <div>
                   <label htmlFor="tecnico" className="etiqueta">
                     Asignar en bloque a ({elegidos.length})
@@ -500,7 +534,7 @@ export default function PanelOperativo() {
               {visibles.map((t) => (
                 <div
                   key={`mob-${t.id}`}
-                  className={`panel space-y-3 p-4 ${elegidos.includes(t.id) ? "bg-lavanda" : ""}`}
+                  className={`panel tarjeta-interactiva space-y-3 p-4 ${elegidos.includes(t.id) ? "bg-lavanda" : ""}`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -549,7 +583,7 @@ export default function PanelOperativo() {
                       type="button"
                       disabled={ocupado}
                       onClick={() => cambiarModalidadTicket(t, "remoto")}
-                      className="cursor-pointer rounded border border-borde bg-white px-2 py-1 text-xs hover:bg-aqua-claro"
+                      className="cursor-pointer rounded border border-borde bg-white px-2 py-1 text-xs transition-colors hover:bg-aqua-claro"
                     >
                       En línea
                     </button>
@@ -557,7 +591,7 @@ export default function PanelOperativo() {
                       type="button"
                       disabled={ocupado}
                       onClick={() => cambiarModalidadTicket(t, "presencial")}
-                      className="cursor-pointer rounded border border-borde bg-white px-2 py-1 text-xs hover:bg-lavanda"
+                      className="cursor-pointer rounded border border-borde bg-white px-2 py-1 text-xs transition-colors hover:bg-lavanda"
                     >
                       Presencial
                     </button>
@@ -572,7 +606,7 @@ export default function PanelOperativo() {
                         setDetalleAccion("");
                         setModalAccion({ tipo: "reasignar", ticket: t });
                       }}
-                      className="cursor-pointer rounded border border-institucional bg-white px-2 py-1.5 text-center text-xs font-medium text-institucional"
+                      className="cursor-pointer rounded border border-institucional bg-white px-2 py-1.5 text-center text-xs font-medium text-institucional transition-colors hover:bg-aqua-claro"
                     >
                       Reasignar
                     </button>
@@ -581,7 +615,7 @@ export default function PanelOperativo() {
                         type="button"
                         disabled={ocupado}
                         onClick={() => reanudarTicket(t)}
-                        className="cursor-pointer rounded border border-[#0f766e] bg-[#ccfbf1] px-2 py-1.5 text-center text-xs font-medium text-[#115e59]"
+                        className="cursor-pointer rounded border border-[#0f766e] bg-[#ccfbf1] px-2 py-1.5 text-center text-xs font-medium text-[#115e59] transition-colors hover:bg-[#99f6e4]"
                       >
                         Reanudar
                       </button>
@@ -594,7 +628,7 @@ export default function PanelOperativo() {
                           setDetalleAccion("");
                           setModalAccion({ tipo: "espera", ticket: t });
                         }}
-                        className="cursor-pointer rounded border border-[#d97706] bg-[#fef3c7] px-2 py-1.5 text-center text-xs font-medium text-[#92400e]"
+                        className="cursor-pointer rounded border border-[#d97706] bg-[#fef3c7] px-2 py-1.5 text-center text-xs font-medium text-[#92400e] transition-colors hover:bg-[#fde68a]"
                       >
                         En espera
                       </button>
@@ -607,7 +641,7 @@ export default function PanelOperativo() {
                         setDetalleAccion("");
                         setModalAccion({ tipo: "cancelar", ticket: t });
                       }}
-                      className="cursor-pointer rounded border border-error bg-white px-2 py-1.5 text-center text-xs font-medium text-error"
+                      className="cursor-pointer rounded border border-error bg-white px-2 py-1.5 text-center text-xs font-medium text-error transition-colors hover:bg-error hover:text-white"
                     >
                       Cancelar
                     </button>
@@ -647,7 +681,7 @@ export default function PanelOperativo() {
                     </tr>
                   )}
                   {visibles.map((t) => (
-                    <tr key={t.id} className={elegidos.includes(t.id) ? "bg-lavanda" : "hover:bg-fondo"}>
+                    <tr key={t.id} className={`transition-colors duration-150 ${elegidos.includes(t.id) ? "bg-lavanda" : "hover:bg-fondo"}`}>
                       <td className="px-2.5 py-2.5 align-top">
                         <input
                           type="checkbox"
@@ -685,7 +719,7 @@ export default function PanelOperativo() {
                             type="button"
                             disabled={ocupado}
                             onClick={() => cambiarModalidadTicket(t, "remoto")}
-                            className="cursor-pointer rounded border border-borde bg-white px-1.5 py-0.5 text-[10px] hover:bg-aqua-claro"
+                            className="cursor-pointer rounded border border-borde bg-white px-1.5 py-0.5 text-[10px] transition-colors hover:bg-aqua-claro"
                             title="En línea (Bajo · 1 pt)"
                           >
                             En línea
@@ -694,7 +728,7 @@ export default function PanelOperativo() {
                             type="button"
                             disabled={ocupado}
                             onClick={() => cambiarModalidadTicket(t, "presencial")}
-                            className="cursor-pointer rounded border border-borde bg-white px-1.5 py-0.5 text-[10px] hover:bg-lavanda"
+                            className="cursor-pointer rounded border border-borde bg-white px-1.5 py-0.5 text-[10px] transition-colors hover:bg-lavanda"
                             title="Presencial (Alto · 3 pts)"
                           >
                             Presencial
@@ -721,7 +755,7 @@ export default function PanelOperativo() {
                               setDetalleAccion("");
                               setModalAccion({ tipo: "reasignar", ticket: t });
                             }}
-                            className="cursor-pointer rounded border border-institucional bg-white px-2 py-1 text-center text-xs font-medium text-institucional hover:bg-aqua-claro"
+                            className="cursor-pointer rounded border border-institucional bg-white px-2 py-1 text-center text-xs font-medium text-institucional transition-colors hover:bg-aqua-claro"
                           >
                             Reasignar
                           </button>
@@ -730,7 +764,7 @@ export default function PanelOperativo() {
                               type="button"
                               disabled={ocupado}
                               onClick={() => reanudarTicket(t)}
-                              className="cursor-pointer rounded border border-[#0f766e] bg-[#ccfbf1] px-2 py-1 text-center text-xs font-medium text-[#115e59] hover:bg-[#99f6e4]"
+                              className="cursor-pointer rounded border border-[#0f766e] bg-[#ccfbf1] px-2 py-1 text-center text-xs font-medium text-[#115e59] transition-colors hover:bg-[#99f6e4]"
                             >
                               Reanudar
                             </button>
@@ -743,7 +777,7 @@ export default function PanelOperativo() {
                                 setDetalleAccion("");
                                 setModalAccion({ tipo: "espera", ticket: t });
                               }}
-                              className="cursor-pointer rounded border border-[#d97706] bg-[#fef3c7] px-2 py-1 text-center text-xs font-medium text-[#92400e] hover:bg-[#fde68a]"
+                              className="cursor-pointer rounded border border-[#d97706] bg-[#fef3c7] px-2 py-1 text-center text-xs font-medium text-[#92400e] transition-colors hover:bg-[#fde68a]"
                             >
                               En espera
                             </button>
@@ -756,7 +790,7 @@ export default function PanelOperativo() {
                               setDetalleAccion("");
                               setModalAccion({ tipo: "cancelar", ticket: t });
                             }}
-                            className="cursor-pointer rounded border border-error bg-white px-2 py-1 text-center text-xs font-medium text-error hover:bg-error hover:text-white"
+                            className="cursor-pointer rounded border border-error bg-white px-2 py-1 text-center text-xs font-medium text-error transition-colors hover:bg-error hover:text-white"
                           >
                             Cancelar
                           </button>
@@ -773,7 +807,7 @@ export default function PanelOperativo() {
             <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-suave">Carga por técnico</h2>
             <div className="grid gap-3 md:hidden">
               {tecnicosFiltrados.map((t) => (
-                <div key={`mob-tec-${t.id}`} className="panel space-y-2 p-4 text-sm">
+                <div key={`mob-tec-${t.id}`} className="panel tarjeta-interactiva space-y-2 p-4 text-sm">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <p className="font-medium text-tinta">{t.nombre}</p>
@@ -878,7 +912,7 @@ export default function PanelOperativo() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="panel w-full max-w-md space-y-4 bg-white p-6" onClick={(e) => e.stopPropagation()}>
+          <div className="panel animar-entrada w-full max-w-md space-y-4 bg-white p-6" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-base font-semibold text-ciruela">
               {modalAccion.tipo === "reasignar"
                 ? `Reasignar ticket: ${modalAccion.ticket.folio}`

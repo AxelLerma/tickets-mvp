@@ -128,12 +128,14 @@ export function Comentarios({
 
           <ul ref={conversacion} className="max-h-80 min-h-40 space-y-3 overflow-y-auto bg-lavanda p-3">
             {comentarios.length === 0 && <li className="py-4 text-center text-sm text-suave">Aún no hay mensajes.</li>}
-            {comentarios.map((c) => {
+            {comentarios.map((c, idx) => {
+              const retraso = { animationDelay: `${Math.min(idx * 20, 120)}ms` };
               if (c.tipo === "sistema") {
                 return (
                   <li
                     key={c.id}
-                    className="mx-auto w-fit max-w-[90%] border border-dashed border-ciruela/50 px-3 py-1 text-center text-xs text-suave"
+                    style={retraso}
+                    className="animar-burbuja mx-auto w-fit max-w-[90%] border border-dashed border-ciruela/50 px-3 py-1 text-center text-xs text-suave"
                   >
                     {c.texto} · {fechaHora(c.creadoEn)}
                   </li>
@@ -142,7 +144,11 @@ export function Comentarios({
               const mio = c.autorId === usuario.id;
               const rol = ROL[c.rolAutor ?? "manager"];
               return (
-                <li key={c.id} className={`flex ${mio ? "justify-end" : "justify-start"}`}>
+                <li
+                  key={c.id}
+                  style={retraso}
+                  className={`animar-burbuja flex ${mio ? "justify-end" : "justify-start"}`}
+                >
                   <div
                     className={`max-w-[85%] rounded-lg border-2 bg-white px-3 py-2 text-sm shadow-[2px_2px_0_rgba(75,35,119,0.2)] ${rol.borde} ${
                       mio ? "rounded-br-none" : "rounded-bl-none"

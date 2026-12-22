@@ -14,7 +14,8 @@ const ESTILOS_ESTADO: Record<string, string> = {
 export function InsigniaEstado({ estado }: { estado: string }) {
   return (
     <span
-      className={`inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+      key={estado}
+      className={`animar-estado inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors duration-200 ${
         ESTILOS_ESTADO[estado] ?? ESTILOS_ESTADO.nuevo
       }`}
     >
