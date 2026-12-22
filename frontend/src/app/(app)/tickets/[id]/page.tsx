@@ -43,6 +43,43 @@ function enlaceWhatsApp(telefono: string | null | undefined, mensaje: string): s
   return `https://wa.me/${numero}?text=${encodeURIComponent(mensaje)}`;
 }
 
+function SkeletonTicket() {
+  return (
+    <div className="mt-3 grid animate-pulse gap-6 lg:grid-cols-[19rem_1fr]">
+      <aside className="panel space-y-4 p-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="h-3 w-24 rounded bg-borde" />
+          <div className="h-5 w-16 rounded-full bg-borde" />
+        </div>
+        <div className="h-5 w-3/4 rounded bg-borde" />
+        <div className="flex gap-2">
+          <div className="h-5 w-16 rounded-full bg-borde" />
+          <div className="h-5 w-20 rounded-full bg-borde" />
+        </div>
+        <div className="space-y-3 pt-2">
+          <div className="h-3 w-1/3 rounded bg-borde" />
+          <div className="h-4 w-2/3 rounded bg-borde" />
+          <div className="h-3 w-1/3 rounded bg-borde" />
+          <div className="h-4 w-1/2 rounded bg-borde" />
+          <div className="h-3 w-1/3 rounded bg-borde" />
+          <div className="h-4 w-3/4 rounded bg-borde" />
+        </div>
+      </aside>
+      <div className="space-y-6">
+        <div className="panel space-y-3 p-5">
+          <div className="h-4 w-40 rounded bg-borde" />
+          <div className="h-4 w-full rounded bg-borde" />
+          <div className="h-4 w-5/6 rounded bg-borde" />
+        </div>
+        <div className="panel space-y-3 p-5">
+          <div className="h-4 w-32 rounded bg-borde" />
+          <div className="h-20 w-full rounded bg-borde" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function PaginaTicket() {
   const { id } = useParams<{ id: string }>();
   const { usuario } = useSesion();
@@ -110,12 +147,12 @@ export default function PaginaTicket() {
 
   return (
     <>
-      <Link href={RUTA_INICIO[usuario.rol]} className="text-sm text-suave hover:text-tinta">
+      <Link href={RUTA_INICIO[usuario.rol]} className="inline-flex items-center gap-1 text-sm text-suave transition-colors hover:text-tinta">
         ← Volver
       </Link>
 
       {error && <div className="alerta-error mt-4">{error}</div>}
-      {cargando && <p className="mt-4 text-sm text-suave">Cargando…</p>}
+      {cargando && <SkeletonTicket />}
 
       {datos && t && accionesVisibles && (
         <div className="mt-3 grid gap-6 lg:grid-cols-[19rem_1fr]">
@@ -175,7 +212,7 @@ export default function PaginaTicket() {
                           href={waReportante}
                           target="_blank"
                           rel="noreferrer"
-                          className="rounded border border-[#15803d] bg-[#dcfce7] px-2 py-0.5 text-xs font-medium text-[#166534] hover:bg-[#bbf7d0]"
+                          className="rounded border border-[#15803d] bg-[#dcfce7] px-2 py-0.5 text-xs font-medium text-[#166534] transition-colors hover:bg-[#bbf7d0]"
                         >
                           WhatsApp
                         </a>
@@ -208,7 +245,7 @@ export default function PaginaTicket() {
                       href={waTecnico}
                       target="_blank"
                       rel="noreferrer"
-                      className="rounded border border-[#15803d] bg-[#dcfce7] px-2 py-0.5 text-xs font-medium text-[#166534] hover:bg-[#bbf7d0]"
+                      className="rounded border border-[#15803d] bg-[#dcfce7] px-2 py-0.5 text-xs font-medium text-[#166534] transition-colors hover:bg-[#bbf7d0]"
                     >
                       WhatsApp
                     </a>
@@ -232,7 +269,7 @@ export default function PaginaTicket() {
                 >
                   {fechaHora(t.fechaObjetivo)}
                   {alertaFecha === "vencido" && (
-                    <span className="ml-2 rounded border border-error/40 bg-error/10 px-1.5 py-0.5 text-[11px] font-medium text-error">
+                    <span className="animar-pulso-sutil ml-2 inline-block rounded border border-error/40 bg-error/10 px-1.5 py-0.5 text-[11px] font-medium text-error">
                       Vencido
                     </span>
                   )}
@@ -261,12 +298,21 @@ export default function PaginaTicket() {
             )}
 
             {usuario.rol === "reportante" && t.estado === "cerrado" && (
-              <section className="panel p-5 text-sm">
-                <p>
-                  Este reporte ya está cerrado. Si el problema continúa, puede registrar un nuevo reporte relacionado con este.
-                </p>
-                <Link href={`/reportante/nuevo?relacionado=${t.id}`} className="boton mt-3 inline-block">
-                  Registrar nuevo reporte relacionado
+              <section className="panel flex flex-col items-start justify-between gap-4 border-l-4 border-l-institucional p-5 sm:flex-row sm:items-center">
+                <div className="space-y-1 text-sm">
+                  <p className="font-semibold text-ciruela">
+                    Este reporte ya está cerrado
+                  </p>
+                  <p className="text-suave">
+                    Si el problema continúa, puedes abrir un nuevo ticket vinculado a este antecedente.
+                  </p>
+                </div>
+                <Link
+                  href={`/reportante/nuevo?relacionado=${t.id}`}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-institucional px-5 py-2.5 text-sm font-semibold text-white shadow-md transition-all duration-150 hover:-translate-y-0.5 hover:bg-institucional-oscuro hover:shadow-lg active:translate-y-0"
+                >
+                  <span>Registrar nuevo reporte relacionado</span>
+                  <span aria-hidden="true">→</span>
                 </Link>
               </section>
             )}

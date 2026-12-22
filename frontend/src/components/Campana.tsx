@@ -134,40 +134,40 @@ export function Campana() {
         type="button"
         onClick={alternarPanel}
         aria-label={`Notificaciones${mostrarContador ? `, ${sinLeerReal} sin leer` : ""}`}
-        className="relative cursor-pointer p-1.5 hover:text-white/80"
+        className="relative cursor-pointer p-1.5 transition-transform duration-150 hover:text-white/80 active:scale-95"
       >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
           <path d="M13.7 21a2 2 0 0 1-3.4 0" />
         </svg>
         {mostrarContador && (
-          <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rosa px-1 text-[10px] font-semibold text-white">
+          <span className="animar-pulso-sutil absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rosa px-1 text-[10px] font-semibold text-white">
             {sinLeerReal > 9 ? "9+" : sinLeerReal}
           </span>
         )}
       </button>
 
       {abierta && (
-        <div className="panel fixed left-4 right-4 top-16 z-50 overflow-hidden rounded-lg border-2 border-ciruela/40 bg-white text-tinta shadow-2xl ring-1 ring-white/15 dark:border-white/20 dark:bg-[#1e162a] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96">
-          <div className="flex items-center justify-between border-b border-borde px-4 py-2.5 dark:border-white/10">
-            <p className="text-sm font-semibold text-ciruela dark:text-white">Notificaciones</p>
+        <div className="panel panel-flotante animar-entrada fixed left-4 right-4 top-16 z-50 overflow-hidden rounded-lg border-2 border-ciruela/40 bg-superficie text-tinta shadow-2xl sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96">
+          <div className="flex items-center justify-between border-b border-borde px-4 py-2.5">
+            <p className="text-sm font-semibold text-ciruela">Notificaciones</p>
             {sinLeerReal > 0 && (
-              <button onClick={leerTodas} className="cursor-pointer text-xs text-institucional underline underline-offset-2">
+              <button onClick={leerTodas} className="cursor-pointer text-xs text-institucional underline underline-offset-2 transition-opacity hover:opacity-80">
                 Marcar todas como leídas
               </button>
             )}
           </div>
 
-          <div className="flex gap-1 border-b border-borde bg-fondo/60 px-3 py-1.5 dark:border-white/10 dark:bg-black/20">
+          <div className="flex gap-1 border-b border-borde bg-fondo/60 px-3 py-1.5">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setFiltro(tab.id)}
-                className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition-all duration-150 active:scale-95 ${
                   filtro === tab.id
                     ? "bg-ciruela text-white"
-                    : "text-suave hover:bg-lavanda hover:text-tinta dark:hover:bg-white/10"
+                    : "text-suave hover:bg-lavanda hover:text-tinta"
                 }`}
               >
                 {tab.etiqueta}
@@ -175,7 +175,7 @@ export function Campana() {
             ))}
           </div>
 
-          <ul className="max-h-96 divide-y divide-borde overflow-y-auto dark:divide-white/10">
+          <ul className="max-h-96 divide-y divide-borde overflow-y-auto">
             {filtradas.length === 0 && (
               <li className="px-4 py-6 text-center text-sm text-suave">
                 {filtro === "mensajes"
@@ -194,9 +194,9 @@ export function Campana() {
                   <button
                     onClick={() => abrir(n)}
                     onMouseEnter={() => marcarLeidaAlPasar(n)}
-                    className={`flex w-full cursor-pointer items-start gap-3 px-4 py-3 text-left text-sm transition-colors hover:bg-lavanda dark:hover:bg-white/10 ${
+                    className={`flex w-full cursor-pointer items-start gap-3 px-4 py-3 text-left text-sm transition-colors duration-150 hover:bg-lavanda ${
                       noLeida
-                        ? "border-l-4 border-l-institucional bg-white dark:bg-white/5"
+                        ? "border-l-4 border-l-institucional bg-white"
                         : "border-l-4 border-l-transparent"
                     }`}
                   >
@@ -207,7 +207,7 @@ export function Campana() {
                         onError={() =>
                           setImagenesFallidas((prev) => new Set(prev).add(n.evidenciaId!))
                         }
-                        className="h-11 w-11 shrink-0 rounded border border-borde object-cover dark:border-white/15"
+                        className="h-11 w-11 shrink-0 rounded border border-borde object-cover"
                       />
                     )}
                     <div className="min-w-0 flex-1">

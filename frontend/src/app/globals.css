@@ -18,6 +18,39 @@
   --font-sans: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
+@keyframes aparecer-panel {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes desplegar-suave {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulso-sutil {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.78;
+    transform: scale(1.06);
+  }
+}
+
 body {
   @apply bg-fondo text-tinta antialiased;
 }
@@ -27,22 +60,31 @@ body {
     @apply mb-6 text-xl font-semibold tracking-tight text-ciruela;
   }
   .panel {
-    @apply rounded-sm border-2 border-borde bg-superficie shadow-[3px_3px_0_rgba(75,35,119,0.18)];
+    @apply rounded-sm border-2 border-borde bg-superficie shadow-[3px_3px_0_rgba(75,35,119,0.18)] transition-colors duration-150;
   }
   .etiqueta {
     @apply mb-1 block text-sm font-medium text-ciruela;
   }
   .entrada {
-    @apply w-full rounded-sm border border-borde bg-white px-3 py-3 text-base outline-none focus:border-institucional focus:ring-1 focus:ring-institucional;
+    @apply w-full rounded-sm border border-borde bg-white px-3 py-3 text-base outline-none transition-colors duration-150 focus:border-institucional focus:ring-1 focus:ring-institucional;
   }
   .boton {
-    @apply inline-flex min-h-12 cursor-pointer items-center justify-center rounded-sm bg-institucional px-5 text-sm font-medium text-white hover:bg-institucional-oscuro disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-12 cursor-pointer items-center justify-center rounded-sm bg-institucional px-5 text-sm font-medium text-white transition-all duration-150 hover:bg-institucional-oscuro active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100;
   }
   .boton-secundario {
-    @apply inline-flex min-h-12 cursor-pointer items-center justify-center rounded-sm border border-ciruela/50 bg-white px-5 text-sm font-medium text-ciruela hover:bg-lavanda disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-12 cursor-pointer items-center justify-center rounded-sm border border-ciruela/50 bg-white px-5 text-sm font-medium text-ciruela transition-all duration-150 hover:bg-lavanda active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100;
   }
   .alerta-error {
     @apply rounded-sm border border-error/40 bg-rosa-claro px-4 py-3 text-sm text-error;
+  }
+  .animar-entrada {
+    animation: aparecer-panel 160ms ease-out both;
+  }
+  .animar-desplegar {
+    animation: desplegar-suave 150ms ease-out both;
+  }
+  .animar-pulso-sutil {
+    animation: pulso-sutil 2.2s ease-in-out infinite;
   }
 }
 
@@ -108,6 +150,20 @@ html.oscuro .boton-secundario:hover {
 }
 html.oscuro .panel {
   box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.45);
+}
+
+html.oscuro .panel-flotante {
+  background-color: #1e1928;
+  border-color: #5a4b75;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.65);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animar-entrada,
+  .animar-desplegar,
+  .animar-pulso-sutil {
+    animation: none !important;
+  }
 }
 
 @media print {

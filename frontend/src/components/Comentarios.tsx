@@ -102,7 +102,7 @@ export function Comentarios({
   return (
     <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end">
       {abierto && (
-        <section className="mb-3 flex w-[calc(100vw-2rem)] max-w-sm flex-col overflow-hidden rounded-xl border-2 border-ciruela/30 bg-white shadow-2xl">
+        <section className="animar-entrada mb-3 flex w-[calc(100vw-2rem)] max-w-sm flex-col overflow-hidden rounded-xl border-2 border-ciruela/30 bg-white shadow-2xl">
           <header className="flex items-center justify-between bg-ciruela px-4 py-3 text-white">
             <div>
               <h2 className="text-sm font-semibold">Mensajes del ticket</h2>
@@ -113,7 +113,7 @@ export function Comentarios({
                 type="button"
                 onClick={() => setAbierto(false)}
                 aria-label="Cerrar mensajes"
-                className="cursor-pointer px-1 text-lg leading-none hover:text-white/80"
+                className="cursor-pointer px-1 text-lg leading-none transition-opacity hover:opacity-80"
               >
                 ×
               </button>
@@ -188,11 +188,11 @@ export function Comentarios({
       <button
         type="button"
         onClick={() => setAbierto((v) => !v)}
-        className="flex cursor-pointer items-center gap-2 rounded-full bg-ciruela px-4 py-3 text-sm font-semibold text-white shadow-lg hover:bg-institucional"
+        className="flex cursor-pointer items-center gap-2 rounded-full bg-ciruela px-4 py-3 text-sm font-semibold text-white shadow-lg transition-all duration-150 hover:-translate-y-0.5 hover:bg-institucional active:translate-y-0 active:scale-95"
       >
         <span>{abierto ? "Ocultar chat" : "Mensajes"}</span>
         {noLeidos > 0 && (
-          <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-rosa px-1.5 text-xs">
+          <span className="animar-pulso-sutil flex h-5 min-w-5 items-center justify-center rounded-full bg-rosa px-1.5 text-xs">
             {noLeidos}
           </span>
         )}

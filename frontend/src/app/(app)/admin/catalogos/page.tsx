@@ -320,7 +320,7 @@ function Bloque({
                     </span>
                   </button>
                   {expandido && (
-                    <ul className="divide-y divide-borde">
+                    <ul className="animar-desplegar divide-y divide-borde">
                       {items.map((el) => renderFila(el))}
                     </ul>
                   )}
